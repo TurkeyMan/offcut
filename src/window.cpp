@@ -718,14 +718,15 @@ rap::menu editor_window::ai_menu()
 {
     auto p = current();
     const bool ready = p && !p->busy;
+    const bool image_stage = p && p->step != work_step::sheets;  // Sheets doesn't show the selected image
     return {
         {.label = "_Reimagine as shadowbox…", .action = [this] { reimagine(); }, .enabled = ready && !p->layers.empty() && native_ai_supported()},
         {.label = "R_efine with AI…",
          .action = [this, p] { refine_dialog(p->selected_layer, p->layers[p->selected_layer].version, ai_task::refine); },
-         .enabled = ready && selected_item() && !selected_item()->versions.empty()},
+         .enabled = ready && image_stage && selected_item() && !selected_item()->versions.empty()},
         {.label = "_Fix with AI…",
          .action = [this, p] { refine_dialog(p->selected_layer, p->layers[p->selected_layer].version, ai_task::fix_support); },
-         .enabled = ready && selected_item() && selected_item()->version != 0},
+         .enabled = ready && image_stage && selected_item() && selected_item()->version != 0},
         {.label = "Cancel AI request", .action = [this] { cancel_ai(); }, .enabled = p && p->busy && p->ai_running && p->cancel && !p->cancel->load()},
         menu_item::separator(),
         {.label = "Use my own AI app",
@@ -1031,7 +1032,7 @@ void editor_window::sync_tool_row()
         title = std::format("PROPERTIES — Sheet {}", p->selected_cut + 1);
         const int i = p->selected_cut, n = int(p->cuts.size());
         const size_t floating = size_t(i) < floating_.size() ? floating_[i] : 0;
-        sheet_info_->set_text(std::format("Sheet {} of {}{}. {}. {}.\nDesign Space size: {:g} × {:g} mm.", i + 1, n,
+        sheet_info_->set_text(std::format("{}Sheet {} of {}{}. {}. {}.\nDesign Space size: {:g} × {:g} mm.", p->stale ? "Out of date: made before your last change.\n" : "", i + 1, n,
                                           i == 0 ? ", the front" : i + 1 == n ? ", the backing" : "",
                                           p->cuts[i].visible ? "Shown in the stack" : "Hidden from the stack",
                                           floating ? std::format("{} floating {} (red)", floating, floating == 1 ? "piece" : "pieces")
@@ -1041,7 +1042,7 @@ void editor_window::sync_tool_row()
     properties_->show(page);
     properties_title_->set_text(title);
     panel_->show(stage == work_step::sheets ? "sheets" : "artwork");
-    panel_title_->set_text(stage == work_step::sheets ? "SHEETS — front to back" : "ARTWORK — front to back");
+    panel_title_->set_text(stage == work_step::sheets ? (p && p->stale ? "SHEETS — out of date" : "SHEETS — front to back") : "ARTWORK — front to back");
     panel_widget_->set_visible(stage != work_step::sheets);
 }
 void editor_window::edited(const std::string& label, const std::string& merge, bool design)

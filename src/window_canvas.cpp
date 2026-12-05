@@ -137,6 +137,16 @@ void editor_window::paint(painter& painter, size_f size)
         centred("Not reduced yet", dst.y + dst.h * .45f, heading);
         centred("Auto (Ctrl+G) reduces the composition to sheet colours.", dst.y + dst.h * .45f + 44, body);
     }
+    if (p->step == work_step::sheets && p->stale && !p->busy)
+    {
+        // What's shown is the sheets as they were: say so over them.
+        painter.rect(dst, 0, color{36, 41, 44, 110}, std::nullopt);
+        const text_style warn{.fg = color{240, 196, 120}, .bold = true};
+        const auto s = std::string("Out of date: made before your last change. Make sheets (in the bar below) brings them up to date.");
+        const auto m = painter.measure(s, warn);
+        painter.rect({0, 0, size.w, m.h + 16}, 0, color{60, 50, 32, 230}, std::nullopt);
+        painter.text({std::max(12.f, (size.w - m.w) / 2), 8}, s, warn);
+    }
     if (p->view != view_mode::original)
         return;
     // The opening, so the frame reads as card even where artwork overlaps it.
@@ -621,10 +631,11 @@ bool editor_window::key(const key_event& e)
                 set_stage(work_step::sheets);
                 break;
             case ']':
-                move_layer(1);
-                break;
             case '[':
-                move_layer(-1);
+                if (p && p->step == work_step::sheets)  // the image list isn't shown here
+                    flash("Reorder images in Arrange (Ctrl+1).");
+                else
+                    move_layer(e.codepoint == ']' ? 1 : -1);
                 break;
             case '=':
             case '+':
