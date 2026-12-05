@@ -31,6 +31,7 @@ public:
     void refresh();
     void load_paths(std::vector<std::string> paths, bool new_project, bool masks = false);
     void cancel_work();  // application shutdown
+    void before_job(const project&);  // a job is about to copy the project: apply its crop in progress
 
     // For the smoke test and snapshots: what the user would do with the
     // pointer and keys, through the same handlers.
@@ -81,12 +82,16 @@ public:
     // Auto with AI (window_ai.cpp; docs/ux-design.md section 8): the split
     // button, the consent dialog, the run with its progress, Show plan.
     void auto_button();  // Auto: the loop when a director and an illustrator are set, else today's Auto
-    void auto_with_ai(auto_until, bool arrange = false, std::string plan = {});  // consent, then the run
+    // Consent, then the run. A paused run on the project is asked about first,
+    // unless `replace` (the user already chose a new run).
+    void auto_with_ai(auto_until, bool arrange = false, std::string plan = {}, bool replace = false);
     void auto_options();
     void auto_continue();  // Ask after each round: one more round
     void auto_stop();      // … or present the best round
     bool auto_asking() const;
     bool auto_running() const;
+    std::string auto_paused_text() const;  // "Auto paused after round 2 of 3", or empty
+    void show_paused_result();             // selects the paused run's image: its review bar has Continue · Stop · Show plan
     double auto_elapsed() const;        // seconds since the run started
     std::string auto_plan_now() const;  // the running run's plan so far
     // Show plan: a modeless dialog presenting the plan readably, editable.

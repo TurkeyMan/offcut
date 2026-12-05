@@ -633,7 +633,7 @@ void editor_window::build()
                                            .on_select(
                                                [this](const std::string& id)
                                                {
-                                                   end_crop(false);
+                                                   end_crop(true);
                                                    selected_ = id;
                                                    refresh();
                                                })
@@ -815,7 +815,7 @@ void editor_window::set_stage(work_step s)
     auto p = current();
     if (!p)
         return;
-    end_crop(false);
+    end_crop(true);  // leaving Arrange keeps the crop, as clicking away does
     p->step = s;
     // The stage is the view; Sheets keeps whether it showed one or all.
     if (s == work_step::arrange)
@@ -888,7 +888,7 @@ void editor_window::insert(project_tab tab, int index)
     }
     const int at = index < 0 ? int(tabs_.size()) : std::clamp(index, 0, int(tabs_.size()));
     tabs_.insert(tabs_.begin() + at, std::move(tab));
-    end_crop(false);
+    end_crop(true);
     selected_ = id;
     tab_bar_->insert(at, {.id = id, .title = p->name});
     tab_bar_->select(id);
@@ -900,7 +900,7 @@ std::optional<project_tab> editor_window::take(const std::string& id)
     if (it == tabs_.end())
         return {};
     if (id == selected_)
-        end_crop(false);
+        end_crop(true);
     const size_t i = size_t(it - tabs_.begin());
     auto tab = std::move(*it);
     tabs_.erase(it);
@@ -1066,7 +1066,24 @@ void editor_window::undo()
     auto p = current();
     if (!p || p->busy || !p->undo)
         return;
-    end_crop(false);
+    if (cropping_)
+    {
+        // Inside crop mode, back one step is the crop itself: reset it, then leave.
+        const auto t = selected_transform();
+        if (t && !(crop_ == t->crop))
+        {
+            crop_ = t->crop;
+            sync_image_fields();
+            canvas_->invalidate();
+            flash("Crop reset. Ctrl+Z again or Esc leaves crop.");
+        }
+        else
+        {
+            end_crop(false);
+            flash("Left crop; nothing was changed.");
+        }
+        return;
+    }
     const auto label = p->undo->undo_label();
     if (p->undo->undo(*p))
     {
@@ -1079,7 +1096,11 @@ void editor_window::redo()
     auto p = current();
     if (!p || p->busy || !p->undo)
         return;
-    end_crop(false);
+    if (cropping_)
+    {
+        flash("Apply (Enter) or Cancel (Esc) the crop first.");
+        return;
+    }
     if (p->undo->redo(*p))
     {
         flash("Redid " + p->undo->undo_label() + ".");
@@ -1323,6 +1344,11 @@ void editor_window::begin_crop()
     sync_image_fields();
     update_preview();
 }
+void editor_window::before_job(const project& p)
+{
+    if (cropping_ && current().get() == &p)
+        end_crop(true);
+}
 void editor_window::end_crop(bool commit)
 {
     if (!cropping_)
@@ -1389,6 +1415,13 @@ void editor_window::sync_guidance()
             action = flash_action_;
             guidance_do_ = flash_do_;
         }
+    }
+    else if (const auto paused = auto_paused_text(); !paused.empty())
+    {
+        // Whatever is selected, the paused run says it's waiting; its result has Continue · Stop · Show plan.
+        text = paused + ": Continue or Stop it from its result.";
+        action = "Show result";
+        guidance_do_ = [this] { show_paused_result(); };
     }
     else if (!p->busy)
         switch (g.action)

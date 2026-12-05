@@ -112,6 +112,9 @@ void application::task(std::shared_ptr<project> p, std::string activity, std::fu
 {
     if (p->busy)
         return;
+    // A crop being edited is part of the design the job works from.
+    for (auto& w : windows_)
+        w->before_job(*p);
     if (undo_label.empty())
     {
         undo_label = activity;

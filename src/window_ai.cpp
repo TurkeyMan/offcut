@@ -870,7 +870,7 @@ std::string editor_window::bring_back(const std::shared_ptr<project>& p, uint32_
         return "Offcut is working on that project; try again when it finishes";
     if (selected_ != tab->id)
     {
-        end_crop(false);
+        end_crop(true);
         selected_ = tab->id;
         tab_bar_->select(tab->id);
         refresh();
@@ -1226,6 +1226,26 @@ bool editor_window::auto_asking() const
     const auto st = auto_of(p.get());
     return st && !st->running && st->run && st->run->stop == auto_stop::asking && p && !p->busy;
 }
+std::string editor_window::auto_paused_text() const
+{
+    if (!auto_asking())
+        return {};
+    const auto st = auto_of(current().get());
+    return std::format("Auto paused after round {} of {}", st->run->drawings, st->run->settings.rounds);
+}
+void editor_window::show_paused_result()
+{
+    const auto p = current();
+    const auto st = auto_of(p.get());
+    if (!p || !auto_asking())
+        return;
+    const auto it = std::ranges::find(p->layers, st->run->item, &layer::id);
+    if (it == p->layers.end())
+        return;
+    if (p->step == work_step::sheets)
+        set_stage(work_step::arrange);
+    select_layer(int(it - p->layers.begin()));
+}
 double editor_window::auto_elapsed() const
 {
     const auto st = auto_of(current().get());
@@ -1306,11 +1326,32 @@ void editor_window::auto_button()
             return;
     }
 }
-void editor_window::auto_with_ai(auto_until until, bool arrange, std::string plan)
+void editor_window::auto_with_ai(auto_until until, bool arrange, std::string plan, bool replace)
 {
     auto p = current();
     if (!p || p->busy || p->layers.empty())
         return;
+    if (!replace && auto_asking())
+    {
+        // A new run would drop the paused one: the user says which.
+        auto weak = std::weak_ptr<void>(alive_);
+        app_.ui.message(window_.get(),
+                        {.icon = message_spec::icon::question,
+                         .title = "Auto",
+                         .text = auto_paused_text() + ". Continue it?",
+                         .detail = "Yes continues the paused run. No starts a new run; the paused one stops where it is, and its results stay in Versions.",
+                         .buttons = {dialog_role::yes, dialog_role::no, dialog_role::cancel}},
+                        [this, weak, until, arrange, plan](dialog_role role)
+                        {
+                            if (weak.expired())
+                                return;
+                            if (role == dialog_role::yes)
+                                auto_continue();
+                            else if (role == dialog_role::no)
+                                auto_with_ai(until, arrange, plan, true);
+                        });
+        return;
+    }
     ai_accounts accounts;
     try
     {
@@ -1723,6 +1764,10 @@ void editor_window::auto_options()
                       L::label{"Auto plans and reviews with the “Plans and reviews with” entry and draws with the “Draws with” entry "
                                "(Settings → AI providers). Without them it runs on this computer."}
                           .wrap(),
+                      L::label{auto_asking() ? auto_paused_text() + ": Until and Rounds apply to it when you Continue; your instructions, to the next run."
+                                             : std::string()}
+                          .wrap()
+                          .visible(auto_asking()),
                       L::buttons{L::ok, L::cancel},
                   }}}
             .size(520_px, {}),
@@ -1736,6 +1781,12 @@ void editor_window::auto_options()
             {
                 p->auto_until = std::clamp(o->until->current(), 0, 1);
                 p->auto_rounds = std::clamp(int(o->rounds->value()), 1, 5);
+                // A paused run takes the new Until and Rounds for its next rounds.
+                if (auto st = auto_of(p.get()); st && !st->running && st->run && st->run->stop == auto_stop::asking)
+                {
+                    st->settings.until = st->run->settings.until = auto_until(p->auto_until);
+                    st->settings.rounds = st->run->settings.rounds = p->auto_rounds;
+                }
                 p->instructions = o->instructions->text();
                 remember_instruction(*p, p->instructions);
                 p->dirty = true;
