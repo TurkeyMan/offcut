@@ -44,6 +44,9 @@ struct ai_account
     // from the last listing in this session: not saved.
     std::vector<std::string> paid_models = {};
     std::string reasoning_model = {};
+    // The chat models the same listing offered for reasoning_model, from the
+    // last listing in this session: not saved.
+    std::vector<std::string> reasoning_models = {};
 };
 struct ai_accounts
 {
@@ -74,8 +77,10 @@ std::string provider_models_url(const ai_provider&, const std::string& base_url)
 // GET models with the key: never uploads anything. Compatible servers that
 // don't list models (404) give an empty list, for a typed model name.
 // `paid`, when given, receives the listed models that need a paid balance.
+// `reasoning`, when given, receives the chat models that could plan (see
+// reasoning_ai_models).
 std::vector<std::string> list_ai_models(const ai_provider&, const std::string& base_url, const std::string& key, const std::atomic_bool* cancel = nullptr,
-                                        std::vector<std::string>* paid = nullptr);
+                                        std::vector<std::string>* paid = nullptr, std::vector<std::string>* reasoning = nullptr);
 // The model to use from a list: `keep` if still listed, else the provider's
 // preferred one, then its fallbacks, else the first (for OpenAI, the newest
 // GPT Image model). Models in `paid` are chosen only when nothing else is.

@@ -122,6 +122,10 @@ ai_accounts configured_ai_accounts()
     }
     return c;
 }
+ai_accounts saved_ai_accounts()
+{
+    return read_ai_accounts(settings_directory(), [](const std::string& target) { return ai_key_saved(target); });
+}
 void save_ai_accounts(const ai_accounts& accounts)
 {
     write_ai_accounts(accounts, settings_directory());

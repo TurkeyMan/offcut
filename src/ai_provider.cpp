@@ -294,7 +294,7 @@ std::string provider_models_url(const ai_provider& p, const std::string& base_ur
     return base + p.models_url;
 }
 std::vector<std::string> list_ai_models(const ai_provider& p, const std::string& base_url, const std::string& key, const std::atomic_bool* cancel,
-                                        std::vector<std::string>* paid)
+                                        std::vector<std::string>* paid, std::vector<std::string>* reasoning)
 {
     split_ai_url(base_url);
     if (base_url.find_first_of("?#") != std::string::npos)
@@ -307,6 +307,8 @@ std::vector<std::string> list_ai_models(const ai_provider& p, const std::string&
         models = filter_ai_models(p.model_list, json);
         if (paid)
             *paid = paid_ai_models(p.model_list, json);
+        if (reasoning)
+            *reasoning = reasoning_ai_models(p.model_list, json);
     }
     catch (const std::exception&)
     {

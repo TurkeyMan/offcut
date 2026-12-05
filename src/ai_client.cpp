@@ -719,6 +719,38 @@ std::vector<std::string> filter_ai_models(ai_model_list kind, std::string_view t
     result.erase(std::unique(result.begin(), result.end()), result.end());
     return result;
 }
+std::vector<std::string> reasoning_ai_models(ai_model_list kind, std::string_view text)
+{
+    if (kind == ai_model_list::chatgpt_reasoning)
+        return filter_ai_models(kind, text);
+    if (kind == ai_model_list::pollinations_images)
+        return {};
+    const auto root = json_reader(text).parse();
+    const auto* array = json_at(root, {"data"});
+    if (!array || array->kind != json_value::array)
+        return {};
+    const auto has = [](const std::string& id, std::initializer_list<std::string_view> parts)
+    { return std::ranges::any_of(parts, [&](std::string_view part) { return id.find(part) != std::string::npos; }); };
+    std::vector<std::string> result;
+    for (const auto& model : array->items)
+    {
+        const auto* id = json_at(model, {"id"});
+        if (!id || id->kind != json_value::string || id->text.empty())
+            continue;
+        const auto& m = id->text;
+        // Not chat: pictures, sound, embeddings, moderation, old completions.
+        if (has(m, {"image", "dall-e", "tts", "whisper", "audio", "realtime", "transcribe", "embedding", "moderation", "instruct", "davinci",
+                    "babbage", "search", "sora"}))
+            continue;
+        const bool o_series = m.size() > 1 && m[0] == 'o' && m[1] >= '1' && m[1] <= '9';
+        if (kind == ai_model_list::openai_images && !(m.starts_with("gpt-") || o_series || m.starts_with("chatgpt-")))
+            continue;
+        if (std::ranges::find(result, m) == result.end())
+            result.push_back(m);
+    }
+    std::ranges::sort(result, std::greater<>());
+    return result;
+}
 std::vector<std::string> paid_ai_models(ai_model_list kind, std::string_view text)
 {
     const auto models = filter_ai_models(kind, text);

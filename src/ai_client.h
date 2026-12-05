@@ -31,6 +31,11 @@ std::vector<std::string> filter_ai_models(ai_model_list, std::string_view json);
 // Of those, the ones a key can use only with a paid balance (Pollinations'
 // paid_only), in the same order.
 std::vector<std::string> paid_ai_models(ai_model_list, std::string_view json);
+// The chat models in the same list that could plan and review (Reasoning
+// model's choices): OpenAI's GPT and o-series chat models, a compatible
+// server's non-image models, ChatGPT's reasoning models; none for
+// Pollinations' image list. Newest-looking first.
+std::vector<std::string> reasoning_ai_models(ai_model_list, std::string_view json);
 std::string get_ai_models_json(const std::string& url, const std::string& key, const std::atomic_bool* cancel = nullptr, bool missing_ok = false);
 struct ai_image
 {

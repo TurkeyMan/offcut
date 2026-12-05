@@ -341,7 +341,7 @@ struct providers_state : std::enable_shared_from_this<providers_state>
         ai_accounts disk;
         try
         {
-            disk = configured_ai_accounts();
+            disk = saved_ai_accounts();
         }
         catch (const std::exception& e)
         {
@@ -379,7 +379,7 @@ struct providers_state : std::enable_shared_from_this<providers_state>
             return true;
         try
         {
-            return std::ranges::any_of(configured_ai_accounts().entries, uses);
+            return std::ranges::any_of(saved_ai_accounts().entries, uses);
         }
         catch (const std::exception&)
         {
@@ -393,7 +393,7 @@ struct providers_state : std::enable_shared_from_this<providers_state>
         ai_accounts taken = rows.accounts;
         try
         {
-            for (auto& b : configured_ai_accounts().entries)
+            for (auto& b : saved_ai_accounts().entries)
                 taken.entries.push_back(b);
         }
         catch (const std::exception&)
@@ -574,9 +574,9 @@ struct providers_state : std::enable_shared_from_this<providers_state>
             return;
         }
         // An entry that signs in lists its reasoning models; others are typed.
-        reasoning->set_items(draws(*a) ? std::vector<std::string>{} : a->models);
+        reasoning->set_items(draws(*a) ? a->reasoning_models : a->models);
         reasoning->set_text(a->reasoning_model);
-        reasoning->set_tooltip(draws(*a) ? "The vision chat model this entry plans and reviews with, as the provider names it. Empty: it only draws."
+        reasoning->set_tooltip(draws(*a) ? "The vision chat model this entry plans and reviews with: choose one, or type it as the provider names it. Empty: it only draws."
                                          : "The model this entry plans and reviews with.");
         if (!draws(*a))
         {
@@ -657,7 +657,7 @@ struct providers_state : std::enable_shared_from_this<providers_state>
                     if (flag->load())
                         return;
                     entry_status st{.state = entry_status::check::connected};
-                    std::vector<std::string> models, paid;
+                    std::vector<std::string> models, paid, reasoning;
                     std::string key;
                     // A sign-in that's gone needs no request to say so.
                     const bool signed_out = signs_in(a.provider) && !chatgpt_signed_in(a.credential_target);
@@ -671,7 +671,7 @@ struct providers_state : std::enable_shared_from_this<providers_state>
                                 key = chatgpt_access_token(a.credential_target, flag.get());
                             else
                                 key = load_account_key(a);
-                            models = list_ai_models(p, a.base_url, key, flag.get(), &paid);
+                            models = list_ai_models(p, a.base_url, key, flag.get(), &paid, &reasoning);
                         }
                         catch (const ai_cancelled&)
                         {
@@ -682,7 +682,7 @@ struct providers_state : std::enable_shared_from_this<providers_state>
                             st = {entry_status::check::failed, redact_ai_secret(ai_failure_summary(e), key), redact_ai_secret(ai_failure_detail(e), key)};
                         }
                     ui.post(
-                        [weak, a, st, models = std::move(models), paid = std::move(paid)]
+                        [weak, a, st, models = std::move(models), paid = std::move(paid), reasoning = std::move(reasoning)]
                         {
                             auto s = weak.lock();
                             if (!s || !s->list)
@@ -694,9 +694,10 @@ struct providers_state : std::enable_shared_from_this<providers_state>
                                 return;
                             auto& b = s->rows.accounts.entries[*i];
                             s->rows.state[*i].status = st;
-                            if (st.state == entry_status::check::connected && paid != b.paid_models)
+                            if (st.state == entry_status::check::connected && (paid != b.paid_models || reasoning != b.reasoning_models))
                             {
-                                b.paid_models = paid;  // only for this session's list: not saved
+                                b.paid_models = paid;  // these two only for this session's list: not saved
+                                b.reasoning_models = reasoning;
                                 if (s->selected() == i)
                                     s->show_model();
                             }
@@ -777,7 +778,7 @@ struct providers_state : std::enable_shared_from_this<providers_state>
         update();
         struct result
         {
-            std::vector<std::string> models, paid;
+            std::vector<std::string> models, paid, reasoning;
             std::string error;
             bool verification = false;  // the note looks like OpenAI's organization verification
         };
@@ -787,7 +788,7 @@ struct providers_state : std::enable_shared_from_this<providers_state>
                 result r;
                 try
                 {
-                    r.models = list_ai_models(p, base_url, use_key, flag.get(), &r.paid);
+                    r.models = list_ai_models(p, base_url, use_key, flag.get(), &r.paid, &r.reasoning);
                 }
                 catch (const ai_cancelled&)
                 {
@@ -806,7 +807,7 @@ struct providers_state : std::enable_shared_from_this<providers_state>
                         if (!s || s->adding != flag)
                             return;  // gone, or stopped
                         s->adding.reset();
-                        s->connected(id, p, base_url, typed_key, r.models, r.paid, r.error, r.verification);
+                        s->connected(id, p, base_url, typed_key, r.models, r.paid, r.reasoning, r.error, r.verification);
                         s->update();
                     });
             })
@@ -814,7 +815,8 @@ struct providers_state : std::enable_shared_from_this<providers_state>
     }
 
     void connected(const std::string& id, const ai_provider& p, const std::string& base_url, const std::string& typed_key,
-                   const std::vector<std::string>& models, const std::vector<std::string>& paid, const std::string& error, bool verification)
+                   const std::vector<std::string>& models, const std::vector<std::string>& paid, const std::vector<std::string>& reasoning,
+                   const std::string& error, bool verification)
     {
         const auto i = row_of(id);
         if (!i)
@@ -835,6 +837,7 @@ struct providers_state : std::enable_shared_from_this<providers_state>
         a.base_url = base_url;
         a.models = models;
         a.paid_models = paid;
+        a.reasoning_models = reasoning;
         if (plan_only(p.id))
         {
             a.model.clear();

@@ -1643,6 +1643,11 @@ int main(int argc, char** argv)
                         std::ranges::none_of(openai, [](const auto& m) { return m.starts_with("dall-e"); }) && openai[4] == "gpt-image-1" &&
                         openai[5] == "gpt-image-1-mini",
                     "OpenAI model filtering/newest preference failed");
+            require(reasoning_ai_models(ai_model_list::openai_images,
+                                        R"({"data":[{"id":"gpt-image-1"},{"id":"gpt-5"},{"id":"gpt-6.2"},{"id":"o4-mini"},{"id":"gpt-4o-audio-preview"},{"id":"text-embedding-3-small"},{"id":"dall-e-3"},{"id":"whisper-1"},{"id":"omni-moderation-latest"}]})") ==
+                        std::vector<std::string>{"o4-mini", "gpt-6.2", "gpt-5"},
+                    "OpenAI reasoning model listing failed");
+            require(reasoning_ai_models(ai_model_list::pollinations_images, R"([{"name":"flux"}])").empty(), "Pollinations image list offered chat models");
             require(default_ai_model(find_ai_provider("openai"), openai) == "gpt-image-2.6-flare" &&
                         default_ai_model(find_ai_provider("openai"), openai, "gpt-image-1") == "gpt-image-1" &&
                         default_ai_model(find_ai_provider("openai"), openai, "gone") == "gpt-image-2.6-flare",
