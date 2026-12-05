@@ -558,6 +558,19 @@ void test_layer_editor(const std::filesystem::path& folder)
             save_project(sheets_only, folder / "sheets-only.offcut");
             require(!load_project(folder / "sheets-only.offcut").stale, "Sheets with no images loaded as out of date (Make sheets can't remake them)");
         }
+        {
+            // A job's result keeps where the user went while it ran, following the image by id.
+            project user = p, result = p;
+            user.step = work_step::colours;
+            user.view = view_mode::assembled;
+            user.selected_layer = 1;
+            std::swap(result.layers[0], result.layers[1]);
+            result.step = work_step::sheets;
+            result.cuts.clear();
+            keep_view(result, user);
+            require(result.step == work_step::colours && result.selected_layer == 0 && result.view == view_mode::original,
+                    "A finished job undid the stage or selection chosen while it ran");
+        }
         const auto back = load_project(folder / "layers03.offcut");
         require(back.layers.size() == 2 && back.layers[0].transform == p.layers[0].transform && back.layers[1].transform == p.layers[1].transform &&
                     back.layers[1].derived_from == 1 && back.layers[1].id == 2 && !back.layers[1].visible && back.layers[0].type == layer_type::image &&

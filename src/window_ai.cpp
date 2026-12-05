@@ -1585,9 +1585,12 @@ auto_roles editor_window::auto_roles_for(std::shared_ptr<project> p, std::shared
                     q->layers = a.snapshot->layers;
                     q->cuts = a.snapshot->cuts;
                     q->options = a.snapshot->options;
-                    q->selected_layer = a.snapshot->selected_layer;
-                    q->step = a.snapshot->step;
-                    q->view = a.snapshot->view;
+                    if (!q->moved)  // where the user went meanwhile stays
+                    {
+                        q->selected_layer = a.snapshot->selected_layer;
+                        q->step = a.snapshot->step;
+                        q->view = a.snapshot->view;
+                    }
                 }
                 refresh();
             });

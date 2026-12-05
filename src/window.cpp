@@ -816,6 +816,7 @@ void editor_window::set_stage(work_step s)
     if (!p)
         return;
     end_crop(true);  // leaving Arrange keeps the crop, as clicking away does
+    p->moved |= p->busy && s != p->step;
     p->step = s;
     // The stage is the view; Sheets keeps whether it showed one or all.
     if (s == work_step::arrange)
@@ -833,6 +834,7 @@ void editor_window::set_view(view_mode mode)
     {
         if (p->step == work_step::arrange)  // views belong to Colours and Sheets; never a stage switch
             return;
+        p->moved |= p->busy && mode != p->view;
         p->view = mode;
         if (mode == view_mode::layer && (p->selected_cut < 0 || p->selected_cut >= int(p->cuts.size())))
             p->selected_cut = 0;
@@ -1188,6 +1190,7 @@ void editor_window::select_layer(int index)
         index = int(p->layers.size()) - 1;
     if (index != p->selected_layer)
         end_crop(true);
+    p->moved |= p->busy && index != p->selected_layer;
     p->selected_layer = index;
     // The stage is only ever the user's choice: selecting (which list syncs
     // also do on every refresh) never switches it.
@@ -1207,7 +1210,9 @@ void editor_window::select_sheet(int index)
     auto p = current();
     if (!p)
         return;
+    const int was = p->selected_cut;
     p->selected_cut = index < int(p->cuts.size()) ? index : int(p->cuts.size()) - 1;
+    p->moved |= p->busy && was != p->selected_cut;
     // Selecting a sheet highlights it in the stack; only the Single view
     // (its button, or 1–9) shows one sheet alone. It never switches stage.
     if (p->step == work_step::sheets && p->view == view_mode::original)

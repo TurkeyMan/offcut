@@ -695,6 +695,7 @@ bool editor_window::key(const key_event& e)
         case rap::key::page_down:
             if (p->step != work_step::sheets || p->cuts.empty())
                 return false;
+            p->moved |= p->busy;
             p->selected_cut = std::clamp(p->selected_cut + (e.key == rap::key::page_down ? 1 : -1), 0, int(p->cuts.size()) - 1);
             set_view(view_mode::layer);
             return true;
@@ -726,6 +727,7 @@ bool editor_window::key(const key_event& e)
             set_view(view_mode::assembled);
         else if (int(c - '1') < int(p->cuts.size()))
         {
+            p->moved |= p->busy;
             p->selected_cut = int(c - '1');
             set_view(view_mode::layer);
         }

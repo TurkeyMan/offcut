@@ -122,6 +122,7 @@ void application::task(std::shared_ptr<project> p, std::string activity, std::fu
             undo_label.resize(undo_label.size() - std::string_view("…").size());
     }
     p->cancel = std::make_shared<std::atomic_bool>(false);
+    p->moved = false;
     auto result = std::make_shared<project>(*p);
     p->busy = true;
     p->activity = std::move(activity);
@@ -157,6 +158,8 @@ void application::task(std::shared_ptr<project> p, std::string activity, std::fu
                             result->zoom = p->zoom;
                             result->pan_x = p->pan_x;
                             result->pan_y = p->pan_y;
+                            if (p->moved)
+                                keep_view(*result, *p);
                             *p = std::move(*result);
                             if (!p->undo)
                             {

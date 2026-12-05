@@ -521,4 +521,16 @@ project load_project(const std::filesystem::path& path)
     }
     return p;
 }
+// Where the user went while a job ran (stage, view, selection) wins over
+// where the job left them, as far as the result still has it.
+void keep_view(project& result, const project& user)
+{
+    result.step = user.step;
+    result.view = result.cuts.empty() ? view_mode::original : user.view;
+    const bool had = user.selected_layer >= 0 && user.selected_layer < int(user.layers.size());
+    result.selected_layer = had ? result.find_layer(user.layers[size_t(user.selected_layer)].id) : -1;
+    if (had && result.selected_layer < 0)
+        result.selected_layer = std::min(user.selected_layer, int(result.layers.size()) - 1);
+    result.selected_cut = std::clamp(user.selected_cut, 0, std::max(0, int(result.cuts.size()) - 1));
+}
 }  // namespace offcut

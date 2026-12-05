@@ -212,6 +212,7 @@ struct project
     std::string activity;
     // Runtime job state only: never written to a project file.
     bool ai_running = false;
+    bool moved = false;  // the user changed stage, view or selection while a job ran: the job keeps it
     std::shared_ptr<std::atomic_bool> cancel;
     // Undo history, shared by the copies a background job works on; null
     // until the window starts one (history.h).
@@ -225,4 +226,6 @@ std::filesystem::path from_utf8(const std::string&);
 void validate(const transform_options&);
 void save_project(const project&, const std::filesystem::path&);
 project load_project(const std::filesystem::path&);
+// A job's result takes the stage, view and selection the user chose while it ran.
+void keep_view(project& result, const project& user);
 }  // namespace offcut
