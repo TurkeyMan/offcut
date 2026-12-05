@@ -1313,6 +1313,22 @@ std::string describe_findings(const validation& v, const transform_options& o)
         out += std::format("{}The picture has {} distinct colours; it needs exactly {}.", out.empty() ? "" : " ", v.tones_found, v.tones_wanted);
     return out;
 }
+// The floating card Auto took out (Remove floating pieces), specks under Min.
+// width squared not counted: "Removed 3 floating pieces (sheets 2 and 3,
+// mostly at the top): they reached no edge of their sheet." Empty if none.
+std::string describe_removed(const std::vector<piece_note>& removed, const transform_options& o)
+{
+    const int k = std::max(2, int(std::lround(o.bridge_mm * working_scale(o))));
+    std::vector<piece_note> worth;
+    for (const auto& r : removed)
+        if (r.pixels >= size_t(k) * k)
+            worth.push_back(r);
+    if (worth.empty())
+        return {};
+    const bool one = worth.size() == 1;
+    return std::format("Removed {} floating {} ({}): {} no edge of {} sheet.", worth.size(), one ? "piece" : "pieces", where(worth, o),
+                       one ? "it reached" : "they reached", one ? "its" : "their");
+}
 double validation::score(const transform_options& o) const
 {
     const double px_mm = working_scale(o);

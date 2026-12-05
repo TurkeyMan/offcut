@@ -1,4 +1,5 @@
 #include "window.h"
+#include <rapport/sys.h>
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
@@ -242,7 +243,7 @@ void editor_window::build()
                     .handle(crop_actions_)
                     .visible(false),
                 L::hbox{
-                    action("Auto", "Make the sheets again from the composition (Ctrl+G)", [this] { generate(); }),
+                    action("Make sheets", "Make the sheets again from the composition, with these settings, on this computer", [this] { generate(); }),
                 }
                     .handle(sheets_actions_)
                     .visible(false),
@@ -986,6 +987,13 @@ void editor_window::refresh()
                                        : std::format("{:g} × {:g} mm · {} sheets", p->options.width_mm, p->options.height_mm, p->cuts.size()));
     stages_->invalidate();
     update_preview();
+    // A job that has just finished on this project: its outcome stays in the
+    // guidance bar a while (what was made, removed, or written where), as the
+    // bar only shows the activity while it runs.
+    if (p.get() == watched_ && watched_busy_ && !p->busy && !p->activity.empty())
+        flash(p->activity, 12);
+    watched_ = p.get();
+    watched_busy_ = p->busy;
     sync_guidance();
     sync_versions();
     sync_review();
@@ -1330,12 +1338,14 @@ void editor_window::end_crop(bool commit)
         update_preview();
     }
 }
-void editor_window::flash(std::string message)
+void editor_window::flash(std::string message, int seconds, std::string action, std::function<void()> act)
 {
     flash_ = std::move(message);
-    flash_until_ = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    flash_action_ = act ? std::move(action) : std::string{};
+    flash_do_ = std::move(act);
+    flash_until_ = std::chrono::steady_clock::now() + std::chrono::seconds(seconds);
     auto weak = std::weak_ptr<void>(alive_);
-    flash_timer_ = app_.ui.timer(5100, false,
+    flash_timer_ = app_.ui.timer(seconds * 1000 + 100, false,
                                  [this, weak]
                                  {
                                      if (!weak.expired())
@@ -1369,7 +1379,14 @@ void editor_window::sync_guidance()
         }
     }
     else if (!p->busy && std::chrono::steady_clock::now() < flash_until_ && !flash_.empty())
+    {
         text = flash_;
+        if (flash_do_)
+        {
+            action = flash_action_;
+            guidance_do_ = flash_do_;
+        }
+    }
     else if (!p->busy)
         switch (g.action)
         {
@@ -1379,6 +1396,10 @@ void editor_window::sync_guidance()
                 break;
             case guidance_action::auto_:
                 action = "Auto";
+                guidance_do_ = [this] { auto_button(); };  // the toolbar's Auto, by the same route
+                break;
+            case guidance_action::make_sheets:
+                action = "Make sheets";
                 guidance_do_ = [this] { generate(); };
                 break;
             case guidance_action::show_sheets:
@@ -1547,17 +1568,19 @@ void editor_window::import_paths(std::vector<std::string> paths, bool masks, std
         },
         {}, masks ? "Import sheet images" : (paths.size() == 1 ? "Add image" : "Add images"));
 }
-void editor_window::generate()
+void editor_window::generate(std::function<void()> then)
 {
     auto p = current();
     if (!p || p->busy || p->layers.empty())
         return;
     end_crop(true);
+    auto weak = std::weak_ptr<void>(alive_);
     app_.task(
         p, "Making sheets…",
         [](project& r)
         {
-            r.cuts = make_sheets(r.layers, r.options).layers;
+            auto made = make_sheets(r.layers, r.options);
+            r.cuts = std::move(made.layers);
             r.selected_cut = 0;
             r.stale = false;
             r.dirty = true;
@@ -1569,15 +1592,25 @@ void editor_window::generate()
             size_t islands = 0;
             for (const auto& c : r.cuts)
                 islands += disconnected_components(c);
+            // Never a silent deletion (docs/ux-design.md): what Remove
+            // floating pieces took out is said, with how to keep it.
+            const auto removed = r.options.connect ? describe_removed(made.removed, r.options) : std::string{};
             r.activity = std::format("Made {} sheets.", r.cuts.size());
             if (empty)
                 r.activity += std::format(" {} had nothing reaching the frame: the subject needs to touch the edge or a ground, or an AI rework.", empty);
-            else if (islands)
+            else if (!removed.empty())
+                r.activity += " " + removed + " Untick Remove floating pieces to keep them as card, or Ctrl+Z.";
+            if (!empty && islands)
                 r.activity += std::format(" {} floating pieces remain.", islands);
-            else
+            else if (!empty && removed.empty())
                 r.activity += " Every piece reaches the frame.";
         },
-        {}, "Auto");
+        [this, weak, then = std::move(then)](bool ok)
+        {
+            if (ok && then && !weak.expired())
+                then();
+        },
+        "Make sheets");
 }
 void editor_window::flatten_sources()
 {
@@ -1653,7 +1686,7 @@ void editor_window::export_dialog()
     // Preflight and cut list, then the folder.
     std::string preflight, cuts;
     if (p->stale)
-        preflight += "• The design changed after the sheets were made: Auto makes them again. Export uses the sheets as they are.\n";
+        preflight += "• The design changed after the sheets were made: they're made again from it first (as Make sheets does), then exported.\n";
     size_t floating = 0;
     for (size_t i = 0; i < p->cuts.size(); ++i)
     {
@@ -1691,8 +1724,9 @@ void editor_window::export_dialog()
             auto keep = std::move(dialog);
             if (role == dialog_role::ok && !weak.expired())
             {
+                // Stale: the sheets made again, then the folder asked for, as the button says.
                 if (stale)
-                    generate();
+                    generate([this] { export_files(false); });
                 else
                     export_files(false);
             }
@@ -1713,11 +1747,19 @@ void editor_window::export_files(bool ai)
             if (weak.expired() || paths.empty() || p->busy)
                 return;
             last_export_parent_ = from_utf8(paths.front());
+            auto written = std::make_shared<std::filesystem::path>();
             app_.task(p, ai ? "Preparing AI request…" : "Tracing SVG contours…",
-                      [parent = from_utf8(paths.front()), ai](project& r)
+                      [parent = from_utf8(paths.front()), ai, written](project& r)
                       {
                           const auto folder = ai ? export_ai_request(r, parent) : export_layers(r, parent);
-                          r.activity = "Exported to " + utf8(folder);
+                          *written = folder;
+                          r.activity = (ai ? "AI request written to " : "Exported to ") + utf8(folder);
+                      },
+                      [this, weak, written](bool ok)
+                      {
+                          // Where it went, and a way there (a new numbered folder each time).
+                          if (auto q = current(); ok && !weak.expired() && q && !written->empty())
+                              flash(q->activity, 30, "Open folder", [folder = *written] { rap::sys::open_path(folder); });
                       });
         });
 }

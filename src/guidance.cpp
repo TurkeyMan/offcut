@@ -17,12 +17,12 @@ guidance_text guidance_for(const project& p, const std::vector<size_t>& floating
         return {"Arrange your images, then Auto makes the sheets (Ctrl+G).", guidance_level::info, guidance_action::auto_};
     }
     if (p.stale)
-        return {"Design changed: make the sheets again before exporting.", guidance_level::problem, guidance_action::auto_};
+        return {"Design changed: make the sheets again before exporting.", guidance_level::problem, guidance_action::make_sheets};
     // A sheet left with only its frame had nothing reaching it.
     for (size_t i = 0; i + 1 < p.cuts.size(); ++i)
         if (frame_only(p.cuts[i], p.options))
-            return {std::format("Sheet {} has nothing reaching the frame: Touch bottom on the subject, then Auto again.", i + 1), guidance_level::problem,
-                    guidance_action::none};
+            return {std::format("Sheet {} has nothing reaching the frame: Touch bottom on the subject, then Make sheets.", i + 1), guidance_level::problem,
+                    guidance_action::make_sheets};
     for (size_t i = 0; i < floating.size() && i < p.cuts.size(); ++i)
         if (floating[i])
             return {std::format("Sheet {} has {} floating {}: {} no edge of the sheet.", i + 1, floating[i], floating[i] == 1 ? "piece" : "pieces",

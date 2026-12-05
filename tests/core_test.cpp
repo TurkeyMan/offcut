@@ -740,6 +740,16 @@ void test_layer_editor(const std::filesystem::path& folder)
                 "Floating pieces not reported");
         p.stale = true;
         require(guidance_for(p, {0, 3}).text.starts_with("Design changed"), "Stale sheets not reported first");
+        require(guidance_for(p, {0, 3}).action == guidance_action::make_sheets, "Stale sheets don't offer Make sheets (the local remake, not Auto)");
+        {
+            // What Remove floating pieces took out is said; specks aren't.
+            const auto g2 = dimensions(p.options);
+            const auto speck = piece_note{1, g2.w / 2.0, 10, 1};
+            const auto piece = piece_note{1, g2.w / 2.0, 10, 100000};
+            require(describe_removed({speck}, p.options).empty(), "A removed speck was reported");
+            const auto said = describe_removed({piece, speck}, p.options);
+            require(said.starts_with("Removed 1 floating piece (sheet 2, at the top)"), ("Removed piece described wrongly: " + said).c_str());
+        }
         p.busy = true;
         p.activity = "Making sheets…";
         require(guidance_for(p, {}).text == p.activity, "A running job is not shown first");

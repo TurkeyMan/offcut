@@ -1,5 +1,6 @@
 #pragma once
 #include <chrono>
+#include <functional>
 #include <map>
 #include <optional>
 #include "ai_workflow.h"
@@ -144,7 +145,8 @@ private:
     void orient(bool landscape);
     void border_mode(bool same);
     void import_paths(std::vector<std::string>, bool masks, std::optional<transform_options> setup = {});
-    void generate();
+    // The sheets from the composition, on this computer; then `then`, once they're made.
+    void generate(std::function<void()> then = {});
     void flatten_sources();
     void export_dialog();
     void export_files(bool ai);
@@ -168,7 +170,8 @@ private:
     void sync_lists();
     void sync_tool_row();
     void sync_guidance();
-    void flash(std::string message);
+    // A message in the guidance bar for `seconds`, with an action button when given.
+    void flash(std::string message, int seconds = 5, std::string action = {}, std::function<void()> act = {});
     // Canvas geometry: the frame's rectangle on screen.
     rap::rect_f frame_rect() const;
     point_mm frame_from_screen(rap::point_f) const;
@@ -266,6 +269,12 @@ private:
     std::vector<size_t> floating_;  // floating pieces per sheet, for sheet_thumbs_key_
     std::string flash_, guidance_text_;
     std::chrono::steady_clock::time_point flash_until_{};
+    std::string flash_action_;
+    std::function<void()> flash_do_;
+    // The project shown when last refreshed, and whether it was working then:
+    // a job that has since finished has its outcome flashed.
+    const project* watched_ = nullptr;
+    bool watched_busy_ = false;
     rap::subscription flash_timer_;
     bool syncing_ = false;  // filling fields: their change handlers do nothing
     std::unique_ptr<rap::window> window_;

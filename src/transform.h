@@ -155,6 +155,9 @@ validation validate_sheets(const std::vector<cut_layer>&, const transform_option
 // The findings in words, for the user and for every refinement: empty when
 // nothing was found.
 std::string describe_findings(const validation&, const transform_options&);
+// What Remove floating pieces took out, in words (specks not counted): empty
+// when nothing worth mentioning was removed.
+std::string describe_removed(const std::vector<piece_note>& removed, const transform_options&);
 // The sheets for the composition: by tone separation (palette snap) when an
 // AI illustration item shows an AI result, else by luminance bands (Auto).
 sheet_result make_sheets(const std::vector<layer>&, const transform_options&);

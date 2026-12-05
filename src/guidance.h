@@ -15,7 +15,8 @@ enum class guidance_action
 {
     none,
     add_images,
-    auto_,
+    auto_,        // the toolbar's Auto (Ctrl+G), by whichever route it takes
+    make_sheets,  // the sheets again from the composition, on this computer
     show_sheets,
     export_,
 };
