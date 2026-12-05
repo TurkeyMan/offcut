@@ -61,6 +61,10 @@ public:
     void review_send();  // sends the pending chips
     void toggle_chip(const std::string& id, const std::string& element = {});
     void write_review();
+    // Brings the project's tab to the front and selects image `item` (0: the selection
+    // as it is): empty, or why it couldn't (closed, removed, busy).
+    std::string bring_back(const std::shared_ptr<project>&, uint32_t item);
+    void send_review(const std::weak_ptr<project>&, uint32_t item, uint32_t version, const std::vector<chip_choice>& chips_then, const std::string& text);
     void show_record(int layer, uint32_t version);  // Show plan: the plan dialog when the version has one, else its record
     void show_record_details(int layer, uint32_t version);  // the prompt and record
     // Makes a version current; the pipeline follows (Versions strip click).

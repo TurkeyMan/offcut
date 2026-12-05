@@ -510,6 +510,10 @@ project load_project(const std::filesystem::path& path)
             l.transform = place_image(l, o, o.placement, o.touch_edges);
     p.assign_layer_ids();
     p.selected_layer = p.layers.empty() ? -1 : int(p.layers.size()) - 1;
+    // Sheets with no images to make them again from aren't out of date (saved
+    // so before that was the rule): they're exported as they are.
+    if (p.layers.empty())
+        p.stale = false;
     if (!p.cuts.empty())
     {
         p.view = view_mode::assembled;

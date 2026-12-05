@@ -549,6 +549,15 @@ void test_layer_editor(const std::filesystem::path& folder)
             in.read(magic, 8);
             require(std::string(magic, 8) == "OFFCUT03", "Not saved as OFFCUT03");
         }
+        {
+            // Imported sheets with no images: never left out of date (nothing
+            // could make them again), so they stay exportable.
+            project sheets_only;
+            sheets_only.cuts = {cut_layer{"Front", 4, 4, std::vector<uint8_t>(16, 1)}, cut_layer{"Backing", 4, 4, std::vector<uint8_t>(16, 1)}};
+            sheets_only.stale = true;
+            save_project(sheets_only, folder / "sheets-only.offcut");
+            require(!load_project(folder / "sheets-only.offcut").stale, "Sheets with no images loaded as out of date (Make sheets can't remake them)");
+        }
         const auto back = load_project(folder / "layers03.offcut");
         require(back.layers.size() == 2 && back.layers[0].transform == p.layers[0].transform && back.layers[1].transform == p.layers[1].transform &&
                     back.layers[1].derived_from == 1 && back.layers[1].id == 2 && !back.layers[1].visible && back.layers[0].type == layer_type::image &&

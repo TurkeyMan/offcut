@@ -1047,8 +1047,11 @@ void editor_window::edited(const std::string& label, const std::string& merge, b
     auto p = current();
     if (!p)
         return;
+    // Out of date only with images to make them again from: imported sheets
+    // (or the last image removed) leave the sheets the project's content, to
+    // export as they are, never a Make sheets that has nothing to work on.
     if (design)
-        p->stale = !p->cuts.empty();
+        p->stale = !p->cuts.empty() && !p->layers.empty();
     if (p->undo)
     {
         p->undo->commit(*p, label, merge);

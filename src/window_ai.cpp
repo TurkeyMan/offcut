@@ -814,7 +814,8 @@ void editor_window::review_discard()
 void editor_window::write_review()
 {
     auto p = current();
-    if (!p || !selected_item())
+    const auto* l = selected_item();
+    if (!p || !l || !l->version)
         return;
     struct review
     {
@@ -823,8 +824,13 @@ void editor_window::write_review()
     auto r = std::make_shared<review>();
     auto weak = std::weak_ptr<void>(alive_);
     const auto initial = chip_instruction(chips(), chips_, p->options);
+    // The dialog stays open while the user works on: it's for the result
+    // shown now, and Send goes there, whatever is selected by then.
+    const std::weak_ptr<project> doc = p;
+    const auto item = l->id, version = l->version;
+    const auto chips_then = chips_;
     review_window_ = app_.ui.create(
-        L::dialog{"Write a review — Offcut",
+        L::dialog{std::format("Review of {}, result {} — Offcut", l->name, version),
                   {L::vbox{
                       L::label{"What should change? It is sent as one refinement, with what Offcut found."}.wrap(),
                       L::text_view{initial}.height(8_lines).bind(r->text),
@@ -835,23 +841,65 @@ void editor_window::write_review()
             .modeless(),
         window_.get());
     review_window_->on_finished(
-        [this, weak, r](dialog_role role)
+        [this, weak, r, doc, item, version, chips_then](dialog_role role)
         {
             if (weak.expired())
                 return;
             const auto text = r->text->text();
             if (role == dialog_role::ok && text.find_first_not_of(" \t\r\n") != std::string::npos)
-            {
-                const auto chosen = chips_;
-                if (!review_through_director(text, chip_ids(chosen), "review: " + text.substr(0, 200)))
-                    follow_up(ai_task::refine, text, chip_ids(chosen), "review: " + text.substr(0, 200));
-            }
+                send_review(doc, item, version, chips_then, text);
             app_.ui.post([this, weak] {
                 if (!weak.expired())
                     review_window_.reset();
             });
         });
     review_window_->show();
+}
+// A written review goes to the result it was written for: that project's tab
+// and that item are brought back first, as both routes below send what's
+// selected. If the result isn't the one shown any more, nothing is sent.
+std::string editor_window::bring_back(const std::shared_ptr<project>& p, uint32_t item)
+{
+    const auto tab = std::ranges::find_if(tabs_, [&](const project_tab& t) { return p && t.document == p; });
+    if (tab == tabs_.end())
+        return "its project is closed";
+    const int index = item ? p->find_layer(item) : -1;
+    if (item && index < 0)
+        return "its image has been removed";
+    if (p->busy)
+        return "Offcut is working on that project; try again when it finishes";
+    if (selected_ != tab->id)
+    {
+        end_crop(false);
+        selected_ = tab->id;
+        tab_bar_->select(tab->id);
+        refresh();
+    }
+    if (index >= 0 && p->selected_layer != index)
+        select_layer(index);
+    return {};
+}
+void editor_window::send_review(const std::weak_ptr<project>& doc, uint32_t item, uint32_t version, const std::vector<chip_choice>& chips_then,
+                                const std::string& text)
+{
+    const auto p = doc.lock();
+    const int index = p ? p->find_layer(item) : -1;
+    if (index >= 0 && p->layers[size_t(index)].version != version)
+    {
+        flash(std::format("Result {} isn't the one shown any more, so the review written for it wasn't sent.", version));
+        return;
+    }
+    if (const auto why = bring_back(p, item); !why.empty())
+    {
+        flash("The review wasn't sent: " + why + ".");
+        return;
+    }
+    // The chips ticked on the review bar meanwhile are this result's own;
+    // otherwise those ticked when the review was opened.
+    const auto chosen = chips_project_ == p.get() && chips_layer_ == item && chips_version_ == version ? chips_ : chips_then;
+    const auto summary = "review: " + text.substr(0, 200);
+    if (!review_through_director(text, chip_ids(chosen), summary))
+        follow_up(ai_task::refine, text, chip_ids(chosen), summary);
 }
 void editor_window::show_record(int index, uint32_t version)
 {
@@ -1738,6 +1786,7 @@ struct editor_window::plan_state
     json_value root;
     std::weak_ptr<project> doc;
     int layer = -1;
+    uint32_t item = 0;  // that layer's id: what Re-run goes back to, wherever it has moved
     uint32_t version = 0;
     rap::list *sheet_list = nullptr, *feature_list = nullptr;
     rap::drop_down *kind = nullptr, *sheet = nullptr;
@@ -1872,6 +1921,8 @@ void editor_window::show_plan(const std::string& plan_json, int layer, uint32_t 
         plan_->window->close();
     s->doc = current();
     s->layer = layer;
+    if (auto d = s->doc.lock(); d && layer >= 0 && layer < int(d->layers.size()))
+        s->item = d->layers[size_t(layer)].id;
     s->version = version;
     s->sheet_model = std::make_unique<plan_state::sheet_rows>(*s);
     s->feature_model = std::make_unique<plan_state::feature_rows>(*s);
@@ -2023,10 +2074,11 @@ void editor_window::show_plan(const std::string& plan_json, int layer, uint32_t 
                                           st->status->set_text(std::string("Can't draw from this plan: ") + e.what());
                                           return;
                                       }
-                                      auto p = current();
-                                      if (!p || p->busy)
+                                      // This plan's own project and image, whatever is shown by now.
+                                      auto p = st->doc.lock();
+                                      if (const auto why = bring_back(p, st->item); !why.empty())
                                       {
-                                          st->status->set_text("Wait for the current job to finish.");
+                                          st->status->set_text("Can't draw from this plan: " + why + ".");
                                           return;
                                       }
                                       st->window->close();
