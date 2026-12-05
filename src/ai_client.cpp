@@ -591,6 +591,17 @@ ai_reply edit_ai_image(const ai_endpoint& endpoint, const std::string& prompt, c
     while (base.ends_with('/'))
         base.pop_back();
     auto response = http(base + "/images/edits", "POST", &multipart, key, cancel);
+    // Which models take input_fidelity is guessed from the name; a model
+    // that refuses it (a 400 naming it: rejected unbilled, before any work)
+    // is asked again without it.
+    if (response.status == 400 && !endpoint.input_fidelity.empty() &&
+        std::string_view(reinterpret_cast<const char*>(response.bytes.data()), response.bytes.size()).find("input_fidelity") != std::string_view::npos)
+    {
+        auto plain = endpoint;
+        plain.input_fidelity.clear();
+        const auto again = make_ai_multipart(plain, prompt, images, boundary);
+        response = http(base + "/images/edits", "POST", &again, key, cancel);
+    }
     check_http(response, key);
     const auto root = json_reader(std::string_view(reinterpret_cast<const char*>(response.bytes.data()), response.bytes.size())).parse();
     ai_reply result;
