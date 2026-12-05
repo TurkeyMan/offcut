@@ -750,6 +750,19 @@ All go through the same loop, entered at a different step.
 
 ### Settings ▸ AI providers
 
+- One list and one form. **Add new**, **Duplicate** and **Remove…** sit
+  under the list. Selecting an entry fills the **Selected entry** form:
+  Provider, Name, Server URL, API key (or Sign in with ChatGPT), then Model
+  and Reasoning model. Add new puts a "New <provider>" row in the list
+  ("Not added yet") and selects it; **Add** checks it with the provider and
+  keeps it. On a saved entry, a changed provider, URL or key marks the row
+  "Changes not saved" until **Save changes** (checked first) or **Revert**;
+  an empty key field keeps the saved key. Name and models are kept as
+  they're changed. The two defaults are their own group, **Auto uses**.
+- Keys are safe from the list: a new key is stored under a name nothing
+  uses, and the old one is deleted only after the list naming the new one
+  is saved; Remove deletes a key only when no saved entry uses it; if the
+  saved list can't be read, the page doesn't write over it.
 - The list gains a **Can** column: "Plan · review", "Draw", or "Draw · plan
   · review". Under it, the selected entry's Name (with Duplicate and Remove),
   **Model** (the drawing model; disabled, reading "Can't draw", for entries
@@ -761,16 +774,16 @@ All go through the same loop, entered at a different step.
   capable entries. The row menu has the same as "Draw with this" and "Plan
   and review with this". The first entry given a reasoning model becomes the
   planner.
-- Add provider gains **OpenAI (Sign in with ChatGPT)**, right after OpenAI
+- The Provider choice offers **OpenAI (Sign in with ChatGPT)**, right after OpenAI
   (API key). It swaps the key field for **Sign in with ChatGPT…** and the
   note "Uses your ChatGPT Plus or Pro plan for planning and reviewing. It
   can't draw: choose another provider to draw with." (two pages of one stack,
   so the group's height doesn't change). While the browser is open the
   status reads "Waiting for the browser… approve Offcut there", with Stop.
-  Success adds the entry as "ChatGPT (<account>)" with its listed models.
+  Success keeps the entry, named "ChatGPT (<account>)" with its listed models.
   There is no separate Sign out: **Remove** on a ChatGPT entry signs out,
   after confirming.
-- Add provider gains **Anthropic** (key) for reasoning only.
+- The Provider choice offers **Anthropic** (key) for reasoning only.
 - A line under the defaults always says what Auto will do: "Auto plans and
   reviews with A, and draws with B", "Auto will draw once from a template,
   without planning…", or "Auto can plan and arrange, but not draw…".
