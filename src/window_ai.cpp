@@ -1305,9 +1305,15 @@ void editor_window::auto_button()
     {
         accounts = ai_accounts_now();
     }
-    catch (const std::exception&)
+    catch (const std::exception& e)
     {
-        generate();
+        // Still makes the sheets, but says it didn't use AI and why.
+        generate(
+            [this, why = std::string(e.what())]
+            {
+                flash("Ran on this computer: AI providers couldn't be read (" + why + ").", 20, "AI providers…",
+                      [this] { show_settings(app_.ui, window_.get(), settings_page::ai_providers); });
+            });
         return;
     }
     switch (native_ai_supported() ? auto_route_for(accounts) : auto_route::local)

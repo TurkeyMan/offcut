@@ -719,14 +719,27 @@ rap::menu editor_window::ai_menu()
     auto p = current();
     const bool ready = p && !p->busy;
     const bool image_stage = p && p->step != work_step::sheets;  // Sheets doesn't show the selected image
+    // Drawing needs a provider that draws. With none set up at all, the items
+    // stay on: they open the prompt that points to Settings.
+    bool draws = true;
+    try
+    {
+        const auto accounts = ai_accounts_now();
+        draws = accounts.entries.empty() || drawing_account(accounts) != nullptr;
+    }
+    catch (const std::exception&)
+    {
+        // Unreadable: the items say why when chosen.
+    }
+    const std::string needs = draws ? "" : "  (needs a provider that draws)";
     return {
-        {.label = "_Reimagine as shadowbox…", .action = [this] { reimagine(); }, .enabled = ready && !p->layers.empty() && native_ai_supported()},
-        {.label = "R_efine with AI…",
+        {.label = "_Reimagine as shadowbox…" + needs, .action = [this] { reimagine(); }, .enabled = ready && draws && !p->layers.empty() && native_ai_supported()},
+        {.label = "R_efine with AI…" + needs,
          .action = [this, p] { refine_dialog(p->selected_layer, p->layers[p->selected_layer].version, ai_task::refine); },
-         .enabled = ready && image_stage && selected_item() && !selected_item()->versions.empty()},
-        {.label = "_Fix with AI…",
+         .enabled = ready && draws && image_stage && selected_item() && !selected_item()->versions.empty()},
+        {.label = "_Fix with AI…" + needs,
          .action = [this, p] { refine_dialog(p->selected_layer, p->layers[p->selected_layer].version, ai_task::fix_support); },
-         .enabled = ready && image_stage && selected_item() && selected_item()->version != 0},
+         .enabled = ready && draws && image_stage && selected_item() && selected_item()->version != 0},
         {.label = "Cancel AI request", .action = [this] { cancel_ai(); }, .enabled = p && p->busy && p->ai_running && p->cancel && !p->cancel->load()},
         menu_item::separator(),
         {.label = "Use my own AI app",
