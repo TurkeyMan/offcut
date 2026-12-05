@@ -531,7 +531,7 @@ struct providers_state : std::enable_shared_from_this<providers_state>
                 if (a.id == c.plans_id)
                     current = int(plan_ids.size());
                 plan_ids.push_back(a.id);
-                items.push_back(a.name + " · " + a.reasoning_model);
+                items.push_back(a.name);
             }
         plans_with->set_items(items);
         plans_with->set_current(current);
