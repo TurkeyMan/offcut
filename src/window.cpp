@@ -757,6 +757,7 @@ rap::menu editor_window::layer_menu(int index)
     if (!p || index < 0 || index >= int(p->layers.size()))
         return {};
     const bool ready = !p->busy;
+    const bool place_ok = ready && placeable(index);  // AI illustrations fill the frame
     const auto on = [this, index](std::function<void()> f)
     {
         return [this, index, f]
@@ -780,19 +781,19 @@ rap::menu editor_window::layer_menu(int index)
                          })};
     };
     return {
-        {.label = "_Crop", .action = on([this] { begin_crop(); }), .shortcut = "C", .enabled = ready},
+        {.label = "_Crop", .action = on([this] { begin_crop(); }), .shortcut = "C", .enabled = place_ok},
         {.label = "_Fit to frame",
          .action = on([this] { apply_to_selected([](const layer& l, const transform_options& o) { return fit_to_opening(effective_transform(l, o), o); }, "Fit to frame"); }),
-         .enabled = ready},
+         .enabled = place_ok},
         {.label = "_Place",
          .children = {{.label = "Fit whole image", .action = on(place(placement_mode::fit))},
                       {.label = "Fill opening", .action = on(place(placement_mode::fill))},
                       {.label = "Touch edges (as in Shadowbox)", .action = on(place(placement_mode::touch_edges))}},
-         .enabled = ready},
+         .enabled = place_ok},
         {.label = "_Touch",
          .children = {touch_item("Touch bottom", touch_bottom), touch_item("Touch left", touch_left), touch_item("Touch right", touch_right),
                       touch_item("Touch top", touch_top)},
-         .enabled = ready},
+         .enabled = place_ok},
         menu_item::separator(),
         {.label = "Bring _forward", .action = on([this] { move_layer(1); }), .shortcut = "Ctrl+]", .enabled = ready && index + 1 < int(p->layers.size())},
         {.label = "Send _backward", .action = on([this] { move_layer(-1); }), .shortcut = "Ctrl+[", .enabled = ready && index > 0},
@@ -1012,11 +1013,11 @@ void editor_window::sync_tool_row()
     tool_options_->show(arrange ? (cropping_ ? "crop" : "move") : stage == work_step::colours ? "colours" : "sheets");
     const bool image = p && p->selected_layer >= 0 && p->selected_layer < int(p->layers.size());
     move_actions_->set_visible(arrange && !cropping_);
-    move_actions_->set_enabled(image && !p->busy);
+    move_actions_->set_enabled(image && !p->busy && placeable(p->selected_layer));
     crop_actions_->set_visible(arrange && cropping_);
     sheets_actions_->set_visible(!arrange);
     sheets_actions_->set_enabled(p && !p->busy && !p->layers.empty());
-    view_switch_->set_visible(stage == work_step::sheets);
+    view_switch_->set_visible(stage == work_step::sheets && p && !p->cuts.empty());
     views_[0]->set_checked(!p || p->view != view_mode::layer);
     views_[1]->set_checked(p && p->view == view_mode::layer);
     // Properties: the selection's, else the shadowbox's.
@@ -1231,11 +1232,21 @@ std::optional<image_transform> editor_window::selected_transform() const
         return {};
     return effective_transform(p->layers[p->selected_layer], p->options);
 }
+bool editor_window::placeable(int index) const
+{
+    auto p = current();
+    return p && index >= 0 && index < int(p->layers.size()) && p->layers[size_t(index)].type != layer_type::ai_illustration;
+}
 void editor_window::set_transform(const image_transform& t, const std::string& label, const std::string& merge)
 {
     auto p = current();
     if (!p || p->busy || p->selected_layer < 0 || p->selected_layer >= int(p->layers.size()))
         return;
+    if (!placeable(p->selected_layer))
+    {
+        flash(not_placeable);
+        return;
+    }
     p->layers[p->selected_layer].transform = t;
     edited(label, merge);
 }
@@ -1245,6 +1256,11 @@ void editor_window::apply_to_selected(const std::function<image_transform(const 
     if (!p || p->busy || p->selected_layer < 0 || p->selected_layer >= int(p->layers.size()))
     {
         flash("Select an image first.");
+        return;
+    }
+    if (!placeable(p->selected_layer))
+    {
+        flash(not_placeable);
         return;
     }
     end_crop(true);
@@ -1339,6 +1355,11 @@ void editor_window::begin_crop()
     if (!p || !t || p->busy)
     {
         flash("Select an image to crop.");
+        return;
+    }
+    if (!placeable(p->selected_layer))
+    {
+        flash(not_placeable);
         return;
     }
     if (p->step != work_step::arrange)

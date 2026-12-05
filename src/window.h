@@ -185,6 +185,9 @@ private:
     rap::rect_f frame_rect() const;
     point_mm frame_from_screen(rap::point_f) const;
     std::optional<image_transform> selected_transform() const;
+    // Images can be moved, scaled and cropped; an AI illustration fills the frame and can't.
+    bool placeable(int index) const;
+    static constexpr const char* not_placeable = "AI illustrations fill the frame: they can't be moved, scaled or cropped.";
     const rap::image* thumbnail(const layer&);
     const rap::image* sheet_thumbnail(size_t sheet);
     application& app_;

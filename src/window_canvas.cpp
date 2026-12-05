@@ -171,7 +171,7 @@ void editor_window::paint(painter& painter, size_f size)
     }
     (void)open;
     const auto t = selected_transform();
-    if (!t || p->busy)
+    if (!t || p->busy || !placeable(p->selected_layer))  // an AI illustration has no handles
         return;
     const auto screen = [&](const image_transform& tr)
     {
@@ -319,7 +319,7 @@ bool editor_window::pointer(const pointer_event& e)
     const auto handle_at = [&](point_f s, int& corner) -> drag_kind
     {
         corner = -1;
-        if (!t || !editing)
+        if (!t || !editing || !placeable(p->selected_layer))
             return drag_kind::none;
         if (cropping_)
         {
@@ -419,6 +419,12 @@ bool editor_window::pointer(const pointer_event& e)
             {
                 if (hit != p->selected_layer)
                     select_layer(hit);
+                if (!placeable(hit))
+                {
+                    // It fills the frame: dragging it pans, as empty canvas does.
+                    start_pan();
+                    return true;
+                }
                 if (e.clicks == 2)
                 {
                     begin_crop();
