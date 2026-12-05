@@ -103,7 +103,8 @@ subject_box detect_subject(const raster& image)
 transform_options new_project_options(const raster& image)
 {
     transform_options o;
-    set_frame_size(o, 2, image.width > image.height);
+    // Landscape unless the picture is taller than it is wide (a square one too).
+    set_frame_size(o, 2, image.width >= image.height);
     if (detect_subject(image).isolated)
         o.placement = placement_mode::touch_edges;
     return o;

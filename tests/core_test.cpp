@@ -1852,7 +1852,8 @@ int main(int argc, char** argv)
                 for (int x = 20; x < 80; ++x)
                     subject.rgba[(y * 100 + x) * 4 + 3] = 255;
             auto placed = new_project_options(subject);
-            require(placed.size_preset == 2 && placed.width_mm == 203.2 && placed.height_mm == 254, "New frame defaults are not 8x10 portrait");
+            require(placed.size_preset == 2 && placed.landscape && placed.width_mm == 254 && placed.height_mm == 203.2, "New frame defaults are not 8x10 landscape");
+            set_frame_size(placed, 2, false);  // the checks below are a portrait opening's
             require(placed.placement == placement_mode::touch_edges && placed.touch_edges == touch_bottom, "Transparent subject did not default to Bottom");
             placed.smoothing = 0;
             const auto g = dimensions(placed);
@@ -1946,6 +1947,9 @@ int main(int argc, char** argv)
             const size_t upper = (size_t(square.top) * square.w + square.w / 2) * 4;
             require(fit_image.rgba[upper] == 255 && fill_image.rgba[upper] == 0, "Fit and Fill do not contain/crop as expected");
             require(new_project_options(wide).landscape && new_project_options(wide).width_mm == 254, "Landscape image did not choose landscape orientation");
+            raster even{40, 40, std::vector<uint8_t>(40 * 40 * 4, 255)}, upright{40, 60, std::vector<uint8_t>(40 * 60 * 4, 255)};
+            require(new_project_options(even).landscape, "A square image did not default to landscape");
+            require(!new_project_options(upright).landscape && new_project_options(upright).height_mm == 254, "A tall image did not choose portrait");
         }
         {
             auto sided = options;
