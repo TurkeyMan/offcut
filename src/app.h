@@ -1,5 +1,6 @@
 #pragma once
 #include <rapport/rapport.h>
+#include <atomic>
 #include <condition_variable>
 #include <deque>
 #include <functional>
@@ -41,6 +42,13 @@ private:
     std::condition_variable_any ready_;
     std::deque<std::function<void()>> queue_;
     std::jthread worker_;
+    // AI jobs, one thread each (UI thread only).
+    struct ai_job
+    {
+        std::jthread thread;
+        std::shared_ptr<std::atomic_bool> done;
+    };
+    std::vector<ai_job> ai_jobs_;
     uint64_t next_ = 1;
 };
 }  // namespace offcut

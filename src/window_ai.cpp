@@ -1653,7 +1653,9 @@ void editor_window::start_auto(std::shared_ptr<project> p, std::shared_ptr<auto_
                 return;
             st->running = false;
             st->plan = run->plan;
-            auto_timer_ = {};
+            // Another tab's run may still be going: its elapsed time keeps ticking.
+            if (std::ranges::none_of(autos_, [](const auto& kv) { return kv.second->running; }))
+                auto_timer_ = {};
             refresh();
             if (!success)
                 return;

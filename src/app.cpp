@@ -33,6 +33,7 @@ application::~application()
         w->cancel_work();
     for (const auto& w : retired_)
         w->cancel_work();
+    ai_jobs_.clear();  // cancelled above: each joins as it stops
     worker_.request_stop();
     ready_.notify_all();
     worker_.join();
@@ -128,9 +129,7 @@ void application::task(std::shared_ptr<project> p, std::string activity, std::fu
     p->activity = std::move(activity);
     changed();
     auto weak = std::weak_ptr<void>(alive_);
-    {
-        std::lock_guard lock(mutex_);
-        queue_.push_back(
+    std::function<void()> job =
             [this, weak, p, result, work = std::move(work), finished = std::move(finished), undo_label = std::move(undo_label)]
             {
                 std::string error;
@@ -184,7 +183,19 @@ void application::task(std::shared_ptr<project> p, std::string activity, std::fu
                         if (finished)
                             finished(error.empty());
                     });
-            });
+            };
+    if (p->ai_running)
+    {
+        // AI work mostly waits on the network: its own thread, so other tabs' jobs
+        // don't queue behind a run that takes minutes. Finished ones are joined here.
+        std::erase_if(ai_jobs_, [](const ai_job& j) { return j.done->load(); });
+        auto done = std::make_shared<std::atomic_bool>(false);
+        ai_jobs_.push_back({std::jthread([job = std::move(job), done] { job(); done->store(true); }), done});
+        return;
+    }
+    {
+        std::lock_guard lock(mutex_);
+        queue_.push_back(std::move(job));
     }
     ready_.notify_one();
 }
