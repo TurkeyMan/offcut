@@ -221,8 +221,12 @@ void test_illustration(const std::filesystem::path& samples)
             paint_pixel(floating, x, y, {gray, gray, gray});
         }
     const auto settled = layers_from_illustration(floating, three);
-    require(settled.removed_per_layer.front() == 1, "Floating darker island was not counted");
-    require(settled.layers.front().solid[280 * 640 + 280] == 0, "Floating darker island survived");
+    // A floating island moves onto the layer behind: off the front, on the next.
+    require(settled.moved_back >= 1, "Floating darker island was not counted");
+    require(settled.layers.front().solid[280 * 640 + 280] == 0, "Floating darker island stayed on the front");
+    // Here nothing holds it before the backing, so it rides back to there.
+    for (const auto& sheet : settled.layers)
+        require(disconnected_components(sheet) == 0, "A floating piece was left after moving back");
     project prompt_project;
     prompt_project.options = o;
     const auto prompt = ai_prompt(prompt_project);
@@ -1109,16 +1113,20 @@ void test_ai_loop(const std::filesystem::path& folder)
                     expected.indices[size_t(y) * g.w + x] = 0;
         const auto kept = build_sheets(map, t);
         require(composite_mismatch(kept.layers, expected) == 0, "Auto's sheets changed the visible picture (floating pieces kept)");
-        // With "Remove floating pieces" on, the island is gone from view: by
-        // design, and reported (it shows only as the removed piece).
+        // With "Move floating pieces back" on, the island moves a layer
+        // back: still seen, a little deeper, and nothing floats. Only specks
+        // are lost from view.
         t.connect = true;
-        const auto removed = build_sheets(map, t);
-        size_t removed_pixels = 0;
-        for (const auto& r : removed.removed)
-            removed_pixels += r.pixels;
-        const auto lost = composite_mismatch(removed.layers, expected);
-        require(lost > 0 && lost <= removed_pixels, "Removing floating pieces changed more than the pieces");
-        std::cout << "Visible-picture lock: Auto with Remove floating pieces on hides " << lost << " px (the removed pieces); off: exact.\n";
+        const auto moved = build_sheets(map, t);
+        size_t speck_pixels = 0;
+        for (const auto& r : moved.removed)
+            speck_pixels += r.pixels;
+        require(moved.moved_back >= 1 && speck_pixels < 100, "The floating island wasn't moved back");
+        for (size_t i = 0; i + 1 < moved.layers.size(); ++i)
+            require(disconnected_components(moved.layers[i]) == 0, "A floating piece remained after moving back");
+        require(std::ranges::any_of(moved.layers, [&](const cut_layer& c) { return c.solid[size_t(115) * g.w + 115] != 0; }),
+                "The floating island vanished instead of moving back");
+        std::cout << "Visible-picture lock: floating pieces kept, exact; moved back: " << moved.moved_back << " moved, " << speck_pixels << " px of specks.\n";
         // AI import: a flat picture in the palette's colours, snapped to it.
         t.connect = false;
         const std::vector<std::array<uint8_t, 3>> palette{{{20, 30, 25}}, {{70, 120, 60}}, {{150, 170, 110}}, {{235, 228, 205}}};
@@ -1681,6 +1689,20 @@ int main(int argc, char** argv)
                 };
                 require(front_sheet(g.w / 4, g.h / 2) == 1 && front_sheet(g.w * 3 / 4, g.h / 2) == 2,
                         "An AI drawing's layers follow brightness instead of its palette");
+                // A floating piece moves one layer back (the default) rather
+                // than vanishing: here a disc of layer 2 inside layer 3.
+                for (int y = 0; y < g.h; ++y)
+                    for (int x = 0; x < g.w; ++x)
+                    {
+                        const int dx = x - g.w * 3 / 4, dy = y - g.h / 2;
+                        const auto& c = border(x, y, g) ? palette[0] : dx * dx + dy * dy < 400 ? palette[1] : palette[2];
+                        std::copy(c.begin(), c.end(), drawing.rgba.begin() + (size_t(y) * g.w + x) * 4);
+                    }
+                o.connect = true;
+                const auto settled = layers_from_illustration(drawing, o, palette, true);
+                require(settled.moved_back == 1 && disconnected_components(settled.layers[1]) == 0 &&
+                            settled.layers[2].solid[size_t(g.h / 2) * g.w + g.w * 3 / 4],
+                        "A floating piece wasn't moved onto the layer behind");
             }
             {
                 // Describe: the words, the layers near to far and their colours, then the output spec.

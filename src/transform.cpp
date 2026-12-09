@@ -364,6 +364,35 @@ sheet_result build_sheets(const tone_map& input, const transform_options& o)
                 }
             if (depth > 0)
                 restore_hidden_support(c, map, depth, g);
+            // A piece that reaches no edge would fall out. With connect on it
+            // moves one layer back instead of vanishing: the layer behind
+            // carries its shape, where it may join a piece that does reach
+            // the frame (or the next layer back does, down to the backing).
+            // The picture keeps the shape; it just sits a little deeper.
+            if (o.connect)
+            {
+                for (int y = 0; y < g.h; ++y)
+                    for (int x = 0; x < g.w; ++x)
+                        if (border(x, y, g))
+                            c.solid[size_t(y) * g.w + x] = 1;
+                const size_t speck = size_t((o.smoothing + 1) * (o.smoothing + 1));
+                for (const auto& component : components(c))
+                {
+                    if (component.size() < speck || std::ranges::any_of(component, [&](int i) { return border(i % g.w, i / g.w, g); }))
+                        continue;
+                    bool own = false;
+                    for (int i : component)
+                    {
+                        c.solid[size_t(i)] = 0;
+                        if (map.indices[size_t(i)] == depth)
+                        {
+                            map.indices[size_t(i)] = uint8_t(depth + 1);
+                            own = true;
+                        }
+                    }
+                    result.moved_back += own;
+                }
+            }
         }
         result.removed_per_layer.push_back(frame_and_settle(c, o, &result.removed, depth));
         result.layers.push_back(std::move(c));
@@ -1276,6 +1305,7 @@ illustration_result layers_from_illustration(const raster& image, const transfor
     result.layers = std::move(built.layers);
     result.removed_per_layer = std::move(built.removed_per_layer);
     result.removed = std::move(built.removed);
+    result.moved_back = built.moved_back;
     result.cropped_fraction = std::clamp(1 - visible_w * visible_h / (double(image.width) * image.height), 0., 1.);
     result.tones_found = count_tones(image);
     return result;
@@ -1653,6 +1683,16 @@ std::string measurements_json(const validation& v, const transform_options& o)
                        v.thin.size(), floating_pixels, double(floating_pixels) / (s * s), thin_pixels);
     return out;
 }
+namespace
+{
+sheet_result said_moved(sheet_result r)
+{
+    if (r.moved_back)
+        r.method += std::format("; {} floating {} moved one layer back, onto card that holds {}", r.moved_back, r.moved_back == 1 ? "piece" : "pieces",
+                                r.moved_back == 1 ? "it" : "them");
+    return r;
+}
+}  // namespace
 sheet_result make_sheets(const std::vector<layer>& layers, const transform_options& o)
 {
     if (std::ranges::none_of(layers, [](const auto& s) { return s.visible && s.image.valid(); }))
@@ -1660,9 +1700,9 @@ sheet_result make_sheets(const std::vector<layer>& layers, const transform_optio
     // An AI result is flat colour already: snap to its palette.
     if (std::ranges::any_of(layers, [](const layer& l) { return l.visible && l.type == layer_type::ai_illustration && l.version != 0; }))
     {
-        // Floating pieces stay, as issues, rather than vanishing.
+        // Floating pieces move back a layer with Remove floating pieces on
+        // (the default), else stay, marked as issues.
         auto kept = o;
-        kept.connect = false;
         // Snap to the colours the request gave the layers, one sheet each, so
         // planes the model drew in similar hues stay apart.
         std::vector<std::array<uint8_t, 3>> palette;
@@ -1674,11 +1714,12 @@ sheet_result make_sheets(const std::vector<layer>& layers, const transform_optio
             kept.layers = int(palette.size());
         auto imported = layers_from_illustration(flatten(layers, kept), kept, palette, true);
         sheet_result out{std::move(imported.layers), std::move(imported.removed_per_layer), std::move(imported.removed)};
+        out.moved_back = imported.moved_back;
         out.method = "from the AI drawing's colours";
         out.tones_found = imported.tones_found;
-        return out;
+        return said_moved(std::move(out));
     }
-    return simplified(layers, o);
+    return said_moved(simplified(layers, o));
 }
 std::string ai_notes(const project& p)
 {

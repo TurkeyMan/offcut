@@ -439,7 +439,7 @@ void editor_window::sync_layers_page()
             check = std::format("⚠ {} {} nothing on {}: fewer layers, or rest the picture on the bottom (Picture).", empty, empty == 1 ? "layer has" : "layers have",
                                 empty == 1 ? "it" : "them");
         else if (loose)
-            check = std::format("⚠ {} loose {} would fall out: they reach no edge. Remove floating pieces (Box, More) takes them away.", loose,
+            check = std::format("⚠ {} loose {} would fall out: they reach no edge. Move floating pieces back (Box, More) puts each on the layer behind.", loose,
                                 loose == 1 ? "piece" : "pieces");
         else
             check = std::format("✓ Can be built: {} layers, every piece reaches the frame.", n);

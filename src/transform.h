@@ -121,6 +121,7 @@ struct sheet_result
     std::vector<cut_layer> layers;
     std::vector<size_t> removed_per_layer;
     std::vector<piece_note> removed;  // the floating pieces removed, specks included
+    size_t moved_back = 0;            // floating pieces moved onto the layer behind (o.connect)
     int tones_found = 0;              // an AI result's distinct tones (1% or more); 0 not measured
     std::string method;               // how the layers were decided, in words
 };
@@ -137,7 +138,8 @@ struct illustration_result : sheet_result
     size_t outline_pixels = 0;    // dissolved outline pixels
 };
 // Snaps to `palette` (one colour per sheet, e.g. a plan's) when given, else
-// finds the sheet count's tones; keeps floating pieces unless o.connect.
+// finds the sheet count's tones; floating pieces stay unless o.connect, which
+// moves each onto the layer behind (see build_sheets).
 // With `dissolve`, outlines are dissolved first (dissolve_outlines).
 illustration_result layers_from_illustration(const raster&, const transform_options&, const std::vector<std::array<uint8_t, 3>>& palette = {},
                                              bool dissolve = false);

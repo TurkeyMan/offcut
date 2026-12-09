@@ -350,8 +350,9 @@ void editor_window::build()
                                               {"Smoothing", L::spin{0, 6, 2}.bind(smooth_).on_changed(changed)},
                                           }
                                               .align_group("inspector"),
-                                          L::check{"Remove floating pieces", true}
-                                              .tooltip("Card that doesn't reach the frame can't hold itself up. Off: it stays, marked red in Sheets.")
+                                          L::check{"Move floating pieces back", true}
+                                              .tooltip("Card that reaches no edge can't hold itself up: it moves onto the layer behind, which carries it. "
+                                                       "Off: it stays, marked red.")
                                               .bind(connect_)
                                               .on_toggled([this](bool) { edit_options(); }),
                                           L::label{"AI style"},
@@ -1865,7 +1866,7 @@ void editor_window::generate(std::function<void()> then)
             if (empty)
                 r.activity += std::format(" {} had nothing reaching the frame: the subject needs to touch the edge or a ground, or an AI rework.", empty);
             else if (!removed.empty())
-                r.activity += " " + removed + " Untick Remove floating pieces to keep them as card, or Ctrl+Z.";
+                r.activity += " " + removed + " Untick Move floating pieces back (Box, More) to keep them, or Ctrl+Z.";
             if (!empty && islands)
                 r.activity += std::format(" {} floating pieces remain.", islands);
             else if (!empty && removed.empty())
