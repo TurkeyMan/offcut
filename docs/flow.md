@@ -217,7 +217,62 @@ to the director, which turns them into directions for one picture.
 - A new per-sheet review (stage 4): does the sheet do its job against its
   neighbours, front-lit and backlit.
 
-## 7. Open questions
+## 7. Keeping edges in sync
+
+The hardest engineering problem. Stage 4 edits one sheet at a time, many
+times; the sheets beside it have edges that match or echo its edges. If an
+edit moves an edge (an image model redraws it a few pixels off, a re-trace
+smooths it differently, the output is shifted or rescaled slightly), the
+matching edges elsewhere don't move with it, and the stack loses sync: gaps,
+slivers, echoes at the wrong distance. Every pass makes it worse.
+
+The rule that solves it: **edges are shared objects with declared
+relationships, owned by Offcut. The AI paints inside them; it never owns
+them.**
+
+1. **One edge, many users.** The draft's region boundaries become a shared
+   set of curves in one coordinate space (mm). A sheet's outline is built
+   from references to those curves (its visible edges) plus curves of its
+   own (its hidden edges). Two sheets that meet along an edge use the same
+   curve, not two copies that happen to agree.
+2. **Relationships, not coincidences.** Every intended match is stored:
+   - *shared*: this sheet's edge is that curve;
+   - *echo*: this edge is that curve offset by d mm, on this side;
+   - *overlap*: this sheet's hidden surface extends past that curve by the
+     45° margin;
+   - *inside*: this hole lies within that region of the sheet behind.
+   Offcut computes the dependent edge from its source. When the source moves,
+   every dependent edge is recomputed.
+3. **The AI can't move constrained edges.** A stage 4 AI pass on a sheet is
+   masked: the visible part is fixed by the draft, and every constrained edge
+   is fixed by its relationships. Afterwards Offcut uses the AI's pixels only
+   inside the free area: the hidden surface, clipped back from every
+   constrained edge. Whatever the model did at the edges is thrown away and
+   rebuilt from the shared curves.
+4. **Line the result up before using it.** Image models shift and rescale
+   their output slightly. Each AI result is aligned to its input, using the
+   fixed visible part as the reference, before anything is taken from it; a
+   result that can't be aligned within tolerance is rejected, not used.
+5. **Re-trace only what changed.** An edit changes part of a sheet. Offcut
+   compares the new pixels with the old, re-traces only where they really
+   differ, and keeps every other curve exactly as it was. Re-tracing the
+   whole sheet each time makes edges drift by a little on every pass.
+6. **Check the relationships as rules.** After every edit, each declared
+   relationship is measured (how far the edge is from where its relationship
+   says it should be). Within tolerance: fine. Beyond it: snapped back
+   automatically, or, if the person drew it there on purpose, flagged.
+7. **Hand edits are kept, and asked about.** If the person moves a
+   dependent edge by hand, the relationship records the change. If its
+   source later moves (a stage 4 edit, or a stage 3 redraw), the edge is
+   flagged ("this echo was adjusted by hand and its source moved: follow it,
+   or keep yours?"), never silently overwritten or left out of sync.
+
+Today's pipeline is the opposite: each sheet is quantised from pixels and
+traced on its own, every time, with nothing shared. Section 5's gap list
+gains this: the sheets need a shared edge model before stage 4 editing can
+work.
+
+## 8. Open questions
 
 1. Are sheets printed with their detail, or plain card cut to shape (with
    detail only through light and edges)? This decides what stage 4's hidden
@@ -230,7 +285,7 @@ to the director, which turns them into directions for one picture.
 5. Limits for the bake: rounds, time, spending; what the person sees when
    they're reached.
 
-## 8. Worked example (to write)
+## 9. Worked example (to write)
 
 One picture followed through all five stages, with what each stage actually
 outputs, to test the rules above: a cat on grass under a tree, at dusk, in a
