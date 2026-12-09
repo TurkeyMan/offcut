@@ -181,7 +181,7 @@ private:
     void sync_next();
     // ① Describe it: four drawings from words, painted over the canvas to
     // pick from (window_ai.cpp).
-    rap::text_view* describe_text_ = nullptr;
+    rap::entry* describe_text_ = nullptr;
     rap::spin* describe_layers_ = nullptr;
     rap::button* describe_go_ = nullptr;
     // Four drawings to choose from, in rounds: different takes on the words

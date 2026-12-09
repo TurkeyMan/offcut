@@ -320,7 +320,12 @@ void editor_window::build()
                              // layers, or pictures of your own (docs/ui-rework.md, ①).
                              L::group{"What should the box show?",
                                       L::vbox{
-                                          L::text_view{}.wrap(true).height(4_lines).bind(describe_text_).on_changed([this] { sync_next(); }),
+                                          L::entry{}
+                                              .placeholder("Surprise me!")
+                                              .bind(describe_text_)
+                                              .on_changed([this](const std::string&) { sync_next(); })
+                                              .on_activate([this] { describe_scene(); })
+                                              .tooltip("What the box shows, in a few words. Left empty, the four are completely different scenes."),
                                           L::form{{"Layers", L::spin{2, 12, 7}
                                                                  .bind(describe_layers_)
                                                                  .on_changed(

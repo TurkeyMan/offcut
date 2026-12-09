@@ -329,6 +329,10 @@ struct editor_window::describe_options
 };
 namespace
 {
+// The description when the box is left empty.
+const std::string surprise_me =
+    "Surprise me: anything at all that makes a beautiful shadowbox. Each take is a completely different subject, setting and story, "
+    "not four versions of one idea.";
 // Compositions keep the chosen style and arrange the subject differently:
 // two fours, the second for Try again.
 const char* const compositions[] = {
@@ -344,12 +348,6 @@ const char* const compositions[] = {
 }  // namespace
 void editor_window::describe_scene()
 {
-    const auto text = describe_text_->text();
-    if (text.find_first_not_of(" \t\r\n") == std::string::npos)
-    {
-        flash("Say what the box should show, in a few words, then Draw 4 options.");
-        return;
-    }
     end_rounds({});
     start_round(choose_round::takes, 0, 0, {});
 }
@@ -390,7 +388,10 @@ void editor_window::start_round(choose_round round, uint32_t item, uint32_t vers
     // Drawing this round again (Try again): what was just shown is passed on.
     const auto previous = options_ && options_->round == round && !options_->waiting ? options_ : nullptr;
     const int tries = previous ? previous->tries + 1 : 0;
-    const auto description = previous ? previous->description : describe_text_->text();
+    // Nothing written: surprise me, four completely different scenes.
+    auto description = previous ? previous->description : describe_text_->text();
+    if (description.find_first_not_of(" \t\r\n") == std::string::npos)
+        description = surprise_me;
     const bool extra = more.find_first_not_of(" \t\r\n") != std::string::npos;
     // Takes come from the planning model when there is one: four ideas made
     // for these words, each with its own style, layers and colours. Without
