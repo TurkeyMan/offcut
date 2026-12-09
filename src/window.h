@@ -197,7 +197,8 @@ private:
     struct describe_options;
     std::shared_ptr<describe_options> options_;
     std::shared_ptr<prepared_ai_upload> chosen_style_;  // the take picked: what compositions keep
-    int rounds_token_ = 0;                               // a round's drawings show only if not stopped since
+    int rounds_token_ = 0;
+    rap::subscription progress_timer_;  // repaints the round's log while it works                               // a round's drawings show only if not stopped since
     rap::widget* chooser_bar_ = nullptr;
     rap::label* chooser_title_ = nullptr;
     rap::entry* chooser_more_ = nullptr;

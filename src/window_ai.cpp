@@ -5,7 +5,9 @@
 #include <chrono>
 #include <cmath>
 #include <format>
+#include <fstream>
 #include <future>
+#include <mutex>
 #include "ai_json.h"
 #include "ai_workflow.h"
 #include "auto_loop.h"
@@ -254,6 +256,59 @@ const layer* editor_window::selected_item() const
 
 // -- Describe it (①) -----------------------------------------------------------
 
+namespace
+{
+// What a round is doing, step by step, written by the worker and read by
+// the canvas while it waits: planning, then each drawing with its time.
+struct round_log
+{
+    using clock = std::chrono::steady_clock;
+    struct step
+    {
+        std::string text, note;
+        clock::time_point began;
+        std::optional<double> took;  // seconds, once finished
+        bool failed = false;
+    };
+    std::mutex m;
+    std::vector<step> steps;
+    size_t add(std::string text)
+    {
+        std::lock_guard lock(m);
+        steps.push_back({std::move(text), {}, clock::now()});
+        return steps.size() - 1;
+    }
+    void done(size_t i, std::string note = {}, bool failed = false)
+    {
+        std::lock_guard lock(m);
+        auto& s = steps.at(i);
+        s.took = std::chrono::duration<double>(clock::now() - s.began).count();
+        s.note = std::move(note);
+        s.failed = failed;
+    }
+    std::vector<step> copy()
+    {
+        std::lock_guard lock(m);
+        return steps;
+    }
+};
+// A drawing's short name for the log: its take's title, its composition,
+// or its fix.
+std::string drawing_label(const prepared_ai_upload& u)
+{
+    const auto& look = u.task == ai_task::describe_scene ? u.words.look : u.words.instructions;
+    for (const std::string_view key : {"This drawing's composition: ", "This take: ", "Fix the problems by "})
+        if (const auto at = look.find(key); at != std::string::npos)
+        {
+            auto text = look.substr(at + key.size());
+            text = text.substr(0, std::min(text.find_first_of(":.\n"), size_t(60)));
+            if (key.starts_with("Fix"))
+                text = "refinement: " + text;
+            return text;
+        }
+    return "a drawing";
+}
+}  // namespace
 struct editor_window::describe_options
 {
     std::weak_ptr<project> doc;
@@ -267,6 +322,10 @@ struct editor_window::describe_options
     // Between rounds: the drawing picked, shown while the next four come.
     std::optional<raster> waiting;
     std::string waiting_text;
+    // While drawing: the log of steps, shown on the canvas.
+    bool working = false;
+    std::shared_ptr<round_log> log;
+    bool built = false;  // a pick is already in the project (a composition or fix)
 };
 namespace
 {
@@ -299,7 +358,7 @@ void editor_window::start_round(choose_round round, uint32_t item, uint32_t vers
     // Whatever stops this round from starting also ends the wait for it.
     const auto give_up = [this](const std::string& why)
     {
-        if (options_ && options_->waiting)
+        if (options_ && (options_->waiting || options_->working))
             end_rounds({});
         if (!why.empty())
             flash(why);
@@ -432,15 +491,40 @@ void editor_window::start_round(choose_round round, uint32_t item, uint32_t vers
     }
     const auto account = *drawer;
     auto key_of = test_key_ ? test_key_ : std::function<std::string(const ai_account&)>(load_account_key);
-    static const char* doing[] = {"Drawing 4 different takes", "Drawing 4 compositions in your style", "Drawing 4 ways to fix it"};
+    static const char* doing[] = {"Drawing 4 different takes", "Drawing 4 compositions in your style", "Drawing 4 refinements"};
     const std::string what = plans ? std::string("Planning 4 takes, then drawing them") : doing[int(round)];
+    // The canvas shows what's happening until the four arrive: the pick, if
+    // there is one, beside a log of each step with its time.
+    auto log = std::make_shared<round_log>();
+    {
+        auto w = std::make_shared<describe_options>();
+        w->doc = p;
+        w->round = round;
+        w->description = description;
+        w->working = true;
+        w->log = log;
+        w->waiting_text = what;
+        if (options_ && options_->waiting)
+            w->waiting = options_->waiting;
+        w->built = options_ && options_->built;
+        options_ = std::move(w);
+        option_images_.clear();
+        sync_chooser();
+        canvas_->invalidate();
+        progress_timer_ = app_.ui.timer(500, true, [this] { canvas_->invalidate(); });
+    }
     const int token = rounds_token_;
     with_ai_folder(p,
                    [this, p, uploads, account, key_of, round, item, version, description, what, plans, finish, more, shown_words, tries,
-                    token](std::filesystem::path parent)
+                    token, log](std::filesystem::path parent)
                    {
-                       if (p->busy || token != rounds_token_)
+                       if (token != rounds_token_)
                            return;
+                       if (p->busy)
+                       {
+                           end_rounds("Offcut is busy with this project; try again when it's done.");
+                           return;
+                       }
                        // Per drawing: its result, or empty when that request failed.
                        auto results = std::make_shared<std::vector<std::optional<ai_result>>>();
                        auto drawn = std::make_shared<std::vector<std::shared_ptr<prepared_ai_upload>>>(uploads);
@@ -448,7 +532,7 @@ void editor_window::start_round(choose_round round, uint32_t item, uint32_t vers
                        p->ai_running = true;
                        app_.task(
                            p, std::format("{} with {} · {}…", what, account.name, uploads.front()->endpoint.model),
-                           [drawn, parent, account, key_of, results, plans, finish, description, more, round, shown_words](project& r)
+                           [drawn, parent, account, key_of, results, plans, finish, description, more, round, shown_words, log](project& r)
                            {
                                std::string key;
                                try
@@ -459,10 +543,15 @@ void editor_window::start_round(choose_round round, uint32_t item, uint32_t vers
                                    if (plans)
                                    {
                                        // Plan first; if that fails, draw the built-in looks and say so.
+                                       const auto step = log->add(std::format("Planning four takes for your words with {}", plans->model));
                                        try
                                        {
                                            const auto takes = director_takes(*plans, description, r.options.layers, r.options.width_mm, r.options.height_mm,
                                                                              r.options.bridge_mm, more, shown_words, utf8(parent), r.cancel.get());
+                                           std::string titles;
+                                           for (const auto& t : takes)
+                                               titles += (titles.empty() ? "" : " · ") + t.title;
+                                           log->done(step, titles);
                                            auto made = prepare_describe_options(r, description, takes);
                                            drawn->clear();
                                            for (auto& u : made)
@@ -474,6 +563,7 @@ void editor_window::start_round(choose_round round, uint32_t item, uint32_t vers
                                        }
                                        catch (const std::exception& e)
                                        {
+                                           log->done(step, std::string("failed, so Offcut's own looks instead: ") + e.what(), true);
                                            r.activity = std::string("Planning the takes failed, so these are Offcut's own looks: ") + e.what() + " ";
                                        }
                                    }
@@ -481,13 +571,32 @@ void editor_window::start_round(choose_round round, uint32_t item, uint32_t vers
                                    key = key_of(account);
                                    // Each drawing is its own request, all at once.
                                    std::vector<std::future<ai_result>> pending;
-                                   for (const auto& u : uploads)
+                                   for (size_t n = 0; n < uploads.size(); ++n)
+                                   {
+                                       const auto& u = uploads[n];
+                                       const auto step = log->add(std::format("{}. Drawing {} with {}", n + 1, drawing_label(*u), u->endpoint.model));
                                        pending.push_back(std::async(std::launch::async,
-                                                                    [u, &key, &parent, &r]
+                                                                    [u, &key, &parent, &r, log, step]
                                                                     {
-                                                                        return u->images.empty() ? request_ai_options(*u, 1, key, parent, r.cancel.get()).at(0)
-                                                                                                 : request_ai_image(*u, key, parent, r.cancel.get());
+                                                                        try
+                                                                        {
+                                                                            auto made = u->images.empty() ? request_ai_options(*u, 1, key, parent, r.cancel.get()).at(0)
+                                                                                                          : request_ai_image(*u, key, parent, r.cancel.get());
+                                                                            log->done(step);
+                                                                            return made;
+                                                                        }
+                                                                        catch (const ai_cancelled&)
+                                                                        {
+                                                                            log->done(step, "stopped", true);
+                                                                            throw;
+                                                                        }
+                                                                        catch (const std::exception& e)
+                                                                        {
+                                                                            log->done(step, redact_ai_secret(ai_failure_detail(e), key), true);
+                                                                            throw;
+                                                                        }
                                                                     }));
+                                   }
                                    std::exception_ptr first;
                                    for (auto& f : pending)
                                    {
@@ -503,6 +612,12 @@ void editor_window::start_round(choose_round round, uint32_t item, uint32_t vers
                                        }
                                    }
                                    const auto made = std::ranges::count_if(*results, [](const auto& x) { return x.has_value(); });
+                                   {
+                                       std::ofstream out(std::filesystem::path(parent) / "activity-log.txt", std::ios::app | std::ios::binary);
+                                       for (const auto& st : log->copy())
+                                           out << std::format("{}  {:.1f} s{}{}\n", st.text, st.took.value_or(0), st.note.empty() ? "" : ": ", st.note);
+                                       out << "\n";
+                                   }
                                    if (!made)
                                        std::rethrow_exception(first);
                                    r.activity += std::format("{} drawings: pick one on the canvas.", made);
@@ -520,6 +635,7 @@ void editor_window::start_round(choose_round round, uint32_t item, uint32_t vers
                            {
                                if (weak.expired() || token != rounds_token_)
                                    return;  // stopped meanwhile: the drawings stay in the AI requests folder
+                               progress_timer_ = {};
                                auto o = std::make_shared<describe_options>();
                                o->doc = p;
                                o->round = round;
@@ -552,16 +668,17 @@ void editor_window::start_round(choose_round round, uint32_t item, uint32_t vers
 void editor_window::try_round_again()
 {
     const auto o = options_;
-    if (!o || o->waiting || o->doc.lock() != current())
+    if (!o || o->waiting || o->working || o->doc.lock() != current())
         return;
     start_round(o->round, o->item, o->version, chooser_more_->text());
 }
 void editor_window::end_rounds(const std::string& why)
 {
     // A round still drawing is cancelled, and its drawings won't show.
-    if (options_ && options_->waiting)
+    if (options_ && (options_->waiting || options_->working))
         if (auto p = options_->doc.lock(); p && p->ai_running && p->cancel)
             p->cancel->store(true);
+    progress_timer_ = {};
     ++rounds_token_;
     options_.reset();
     option_images_.clear();
@@ -572,25 +689,29 @@ void editor_window::end_rounds(const std::string& why)
 }
 void editor_window::escape_rounds()
 {
-    const bool waiting = options_ && options_->waiting;
-    end_rounds(waiting ? "Stopped: your pick is kept, and the next four won't come." : "None of these: the drawings stay in the AI requests folder.");
+    const bool built = options_ && options_->built, busy = options_ && (options_->waiting || options_->working);
+    end_rounds(built  ? "Stopped: your pick is kept, and the next four won't come."
+               : busy ? "Stopped drawing."
+                      : "None of these: the drawings stay in the AI requests folder.");
+    if (built)
+        set_stage(work_step::layers);
 }
 void editor_window::sync_chooser()
 {
     const auto o = options_;
-    const bool on = o && !o->waiting && o->doc.lock() == current();
+    const bool on = o && !o->waiting && !o->working && o->doc.lock() == current();
     chooser_bar_->set_visible(on);
     if (!on)
         return;
     static const char* title[] = {"Not quite? Say more, and draw 4 new takes:", "Not quite? Say more, and draw 4 new compositions:",
-                                  "Not quite? Say more, and draw 4 new fixes:"};
+                                  "Not quite? Say more, and draw 4 new refinements:"};
     chooser_title_->set_text(title[int(o->round)]);
 }
 void editor_window::pick_option(int i, bool stop)
 {
     const auto o = options_;
     auto p = o ? o->doc.lock() : nullptr;
-    if (!o || o->waiting || !p || p != current() || p->busy || i < 0 || i >= int(o->results.size()))
+    if (!o || o->waiting || o->working || !p || p != current() || p->busy || i < 0 || i >= int(o->results.size()))
         return;
     auto upload = o->uploads[size_t(i)];
     auto result = o->results[size_t(i)];
@@ -603,27 +724,36 @@ void editor_window::pick_option(int i, bool stop)
         upload->composition = result.image;
     }
     const auto round = o->round;
+    const auto description = o->description;
+    // The pick stays on screen, and the project as it was, while the next
+    // four come: a style only settles the look, so nothing is built from it.
     if (round == choose_round::takes)
         chosen_style_ = upload;
-    const auto description = o->description;
-    // The pick stays on screen while Offcut builds it and draws the next four.
-    if (stop)
-        end_rounds({});
-    else
+    if (!stop)
     {
         auto w = std::make_shared<describe_options>();
         w->doc = p;
         w->round = round;
         w->description = description;
         w->waiting = result.image;
-        w->waiting_text = round == choose_round::takes ? "Your style. Drawing 4 compositions in it…" : "Your pick. Checking it, then drawing fixes if it needs any…";
+        w->waiting_text = round == choose_round::takes ? "Your style. Drawing 4 compositions in it…" : "Your pick. Checking it, then drawing refinements if the check finds anything…";
+        w->built = round != choose_round::takes;
         ++rounds_token_;
         options_ = std::move(w);
         option_images_.clear();
         sync_chooser();
         canvas_->invalidate();
+        if (round == choose_round::takes)
+        {
+            start_round(choose_round::compositions, 0, 0, {});
+            return;
+        }
     }
-    // What was kept: the item, its new version and what's still wrong with it.
+    else
+        end_rounds({});
+    // Kept: built into the project (a new item for a take or composition, a
+    // new version for a fix) and checked. The stage stays put until the
+    // rounds end.
     struct kept
     {
         uint32_t item = 0, version = 0;
@@ -633,35 +763,40 @@ void editor_window::pick_option(int i, bool stop)
     auto weak = std::weak_ptr<void>(alive_);
     const int token = rounds_token_;
     app_.task(
-        p, "Making the layers from your pick…",
-        [upload, result, description, round, out](project& r)
+        p, stop ? "Making the layers from your pick…" : "Checking your pick…",
+        [upload, result, description, out](project& r)
         {
+            const auto before = r.step;
+            const bool new_item = !upload->item;
             const int index = apply_ai_result(r, *upload, result);
             auto& l = r.layers[size_t(index)];
-            if (round == choose_round::takes)
+            if (new_item)
                 l.notes = description;
-            r.step = work_step::layers;
+            r.step = before;
             out->item = l.id;
             out->version = l.version;
             const auto* v = find_version(l, l.version);
             out->issues = v ? std::max(0, v->issues) : 0;
         },
-        [this, weak, out, round, stop, token](bool success)
+        [this, weak, out, stop, token](bool success)
         {
             if (weak.expired())
                 return;
             if (!success || stop || token != rounds_token_)
             {
+                if (success)
+                    set_stage(work_step::layers);
                 if (token == rounds_token_)
                     end_rounds(stop && success ? "Kept it. Draw it differently (in Layers) can carry on later." : "");
                 return;
             }
-            if (round == choose_round::takes)
-                start_round(choose_round::compositions, out->item, out->version, {});
-            else if (out->issues)
+            if (out->issues)
                 start_round(choose_round::fixes, out->item, out->version, {});
             else
-                end_rounds("No defects left: every piece is held and wide enough to cut.");
+            {
+                end_rounds("Offcut's check found nothing to refine: every piece is held and wide enough to cut.");
+                set_stage(work_step::layers);
+            }
         },
         "Use a drawing");
 }
@@ -675,6 +810,44 @@ void editor_window::paint_options(painter& painter, size_f size)
     const text_style heading{.fg = color{231, 224, 209}, .bold = true, .size = 18};
     const text_style body{.fg = color{163, 176, 176}};
     const float top = 76, pad = 16;
+    if (o->working)
+    {
+        // Drawing: what's happening, step by step, beside the pick if any.
+        painter.text({24, 16}, o->waiting_text, heading);
+        painter.text({24, 46}, "Each drawing takes about a minute; they're drawn at the same time. Esc stops.", body);
+        float log_w = size.w - pad * 2;
+        if (o->waiting)
+        {
+            if (option_images_.empty())
+            {
+                const auto small = contain(*o->waiting, 1200);
+                option_images_.push_back(app_.ui.create_image(small.width, small.height, pixel_format::rgba8, small.rgba.data(), size_t(small.width) * 4));
+            }
+            const auto& image = *option_images_.front();
+            log_w = std::max(320.f, size.w * .45f);
+            const auto dst = fit_inside({pad * 2 + log_w, top, size.w - log_w - pad * 3, size.h - top - pad}, float(image.width()), float(image.height()));
+            painter.image(image, {0, 0, float(image.width()), float(image.height())}, dst);
+            painter.rect({dst.x - 3, dst.y - 3, dst.w + 6, dst.h + 6}, 4, std::nullopt, rap::paint{theme_color::highlight});
+        }
+        const auto now = round_log::clock::now();
+        float y = top + 4;
+        const text_style line{.fg = color{214, 220, 218}}, note{.fg = color{140, 152, 152}}, bad{.fg = color{232, 120, 104}};
+        for (const auto& st : o->log->copy())
+        {
+            const double secs = st.took ? *st.took : std::chrono::duration<double>(now - st.began).count();
+            const char* mark = !st.took ? "…" : st.failed ? "✗" : "✓";
+            painter.text({pad + 8, y}, std::format("{}  {}   {:.0f} s", mark, st.text, secs), st.failed ? bad : line);
+            y += 24;
+            if (!st.note.empty())
+            {
+                painter.text({pad + 30, y}, st.note.size() > 140 ? st.note.substr(0, 137) + "…" : st.note, note);
+                y += 22;
+            }
+            y += 4;
+        }
+        (void)log_w;
+        return;
+    }
     if (o->waiting)
     {
         // Between rounds: the pick, large, while the next four come.
@@ -700,11 +873,11 @@ void editor_window::paint_options(painter& painter, size_f size)
             option_images_.push_back(app_.ui.create_image(small.width, small.height, pixel_format::rgba8, small.rgba.data(), size_t(small.width) * 4));
         }
     }
-    static const char* heading_text[] = {"Pick a style", "Pick a composition", "Pick a fix"};
+    static const char* heading_text[] = {"Pick a style", "Pick a composition", "Pick a refinement"};
     static const char* body_text[] = {
         "Four different takes. Click one to settle the style, then pick a composition in it. Shift+click keeps it and stops. Esc: none of these.",
-        "Your style, four ways. Click one; Offcut checks it and offers fixes if it needs any. Shift+click keeps it and stops. Esc: none of these.",
-        "Four ways to fix what Offcut found. Click one to keep it; Shift+click keeps it and stops. Esc: none of these."};
+        "Your style, four ways. Click one; Offcut checks it and offers refinements if its check finds anything. Shift+click keeps it and stops. Esc: none of these.",
+        "Offcut's check found pieces that may not hold or cut well: four ways to refine them. Click one to keep it; Shift+click keeps it and stops. Esc: none of these."};
     painter.text({24, 16}, heading_text[int(o->round)], heading);
     painter.text({24, 46}, body_text[int(o->round)], body);
     const int n = int(option_images_.size());
