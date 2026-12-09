@@ -95,6 +95,59 @@ prepared_ai_upload prepare_describe(const project& p, const std::string& descrip
     out.words.planes = describe_planes(p.options.layers);
     return out;
 }
+std::vector<prepared_ai_upload> prepare_describe_options(const project& p, const std::string& description)
+{
+    using rgb = std::array<uint8_t, 3>;
+    struct look
+    {
+        const char* words;
+        rgb front;
+        std::array<rgb, 7> middle;
+        rgb back;
+    };
+    static const look looks[] = {
+        {"This take: storybook. Bright, saturated colours on a sunny day; a close view, the subject large and central, bold playful shapes.", {}, {}, {}},
+        {"This take: moonlit night. Cool blues, violets and teals, a glowing moon low in the sky; a wide view, the subject smaller among tall "
+         "silhouettes, mysterious and calm.",
+         {0x14, 0x1a, 0x2e},
+         {{{0x3d, 0x5a, 0x9e}, {0x9a, 0x6f, 0xd0}, {0x2f, 0x8a, 0x8a}, {0xd0, 0xc0, 0xf0}, {0x5f, 0x96, 0xd8}, {0x1f, 0x5a, 0x4a}, {0x88, 0xc8, 0xc0}}},
+         {0xf0, 0xe0, 0xa0}},
+        {"This take: golden hour. Warm ambers, rusts and gold in long evening light; seen from low down, the subject off to one side, strong "
+         "diagonals.",
+         {0x3b, 0x1f, 0x14},
+         {{{0xb0, 0x44, 0x2a}, {0xf0, 0xa0, 0x40}, {0x6e, 0x7d, 0x2a}, {0xf8, 0xe0, 0x70}, {0x8a, 0x3a, 0x5a}, {0xd0, 0x78, 0x68}, {0xb0, 0xb0, 0x60}}},
+         {0xff, 0xf0, 0xd8}},
+        {"This take: winter morning. Soft, muted pastels and misty layers; a quiet, airy view framed by arching shapes, delicate and elegant, "
+         "with plenty of open sky.",
+         {0x2e, 0x3a, 0x40},
+         {{{0x6f, 0x93, 0xb6}, {0xd0, 0x90, 0xa6}, {0x93, 0xb8, 0x8e}, {0xe8, 0xd0, 0xa0}, {0x9a, 0x8a, 0xc8}, {0x5a, 0x74, 0x68}, {0xc0, 0xe0, 0xe8}}},
+         {0xf8, 0xf8, 0xfa}},
+    };
+    std::vector<prepared_ai_upload> out;
+    for (size_t i = 0; i < std::size(looks); ++i)
+    {
+        const auto& l = looks[i];
+        auto u = prepare_describe(p, description);
+        u.words.look = l.words;
+        if (i == 0)
+            u.words.palette = default_palette(p.options.layers);
+        else
+        {
+            std::vector<rgb> palette{l.front};
+            for (size_t m = 0; int(palette.size()) < std::max(p.options.layers, 2) - 1; ++m)
+                palette.push_back(l.middle[m % l.middle.size()]);
+            palette.push_back(l.back);
+            u.words.palette = std::move(palette);
+        }
+        out.push_back(std::move(u));
+    }
+    return out;
+}
+void attach_options(prepared_ai_upload& u, const std::vector<raster>& shown)
+{
+    for (size_t i = 0; i < shown.size(); ++i)
+        u.images.push_back({std::format("option-{}.png", i + 1), upload_png(shown[i])});
+}
 prepared_ai_upload prepare_ai_upload(const project& p)
 {
     if (std::ranges::none_of(p.layers, [](const auto& s) { return s.visible && s.image.valid(); }))

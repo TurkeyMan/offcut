@@ -245,6 +245,21 @@ void editor_window::build()
                     .visible(false),
             }
                 .margins(),
+            // The drawings to choose from cover the canvas; this row draws
+            // them again with more words, or stops.
+            L::hbox{
+                L::label{""}.bind(chooser_title_),
+                L::entry{}
+                    .placeholder("Add detail for four more…")
+                    .bind(chooser_more_)
+                    .on_activate([this] { try_round_again(); })
+                    .stretch(),
+                L::button{"Try again"}.icon(ai_icon()).tooltip("Draw this round's four again, with your added words").on_click([this] { try_round_again(); }),
+                L::button{"Stop"}.tooltip("Close the drawings; keep what you have (Esc)").on_click([this] { end_rounds("Stopped choosing."); }),
+            }
+                .margins()
+                .handle(chooser_bar_)
+                .visible(false),
             L::splitter{
                 L::horizontal,
                 L::canvas{}
@@ -1086,6 +1101,7 @@ void editor_window::refresh()
     sync_review();
     sync_layers_page();
     sync_guidance();
+    sync_chooser();
 }
 void editor_window::sync_tool_row()
 {

@@ -677,13 +677,7 @@ bool editor_window::key(const key_event& e)
     {
         case rap::key::escape:
             if (options_)
-            {
-                // None of these: the drawings stay in the AI requests folder.
-                options_.reset();
-                option_images_.clear();
-                flash("Dropped the four drawings. Change the description and Draw 4 options again.");
-                canvas_->invalidate();
-            }
+                end_rounds("None of these: the drawings stay in the AI requests folder.");
             else if (cropping_)
                 end_crop(false);
             else if (drag_ != drag_kind::none && drag_ != drag_kind::pan && p->selected_layer >= 0)

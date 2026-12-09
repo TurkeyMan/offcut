@@ -329,6 +329,7 @@ std::map<std::string, std::string> prompt_values(const transform_options& o, con
     v["placement"] = w.placement;
     v["references"] = w.references;
     v["description"] = w.description;
+    v["look"] = w.look;
     v["area"] = w.area;
     v["background"] = w.background;
     return v;

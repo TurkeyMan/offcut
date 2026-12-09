@@ -62,6 +62,7 @@ struct prompt_words
     std::string done;          // what earlier rounds asked for (refine)
     std::string issues;        // validation findings (refine, fix)
     std::string placement, references, description, area, background;
+    std::string look;  // Describe: this option's own mood, colours and composition
     std::vector<std::string> planes;  // depth planes near to far; empty: default_planes(sheets)
     std::vector<std::array<uint8_t, 3>> palette;  // one colour per plane, front to back; empty: default_palette(sheets)
     int width = 0, height = 0;  // the image size asked for; 0: the frame's proportions

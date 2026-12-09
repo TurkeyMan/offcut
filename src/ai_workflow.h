@@ -80,6 +80,13 @@ std::vector<ai_result> request_ai_options(const prepared_ai_upload&, int count, 
 // Describe a scene: a new picture from words alone, drawn straight as the
 // layered draft (describe-scene.txt). choose_ai_account then sets the
 // provider and assembles the prompt.
+// Four takes on a description, each its own look: mood, colours (its own
+// palette, front to back) and composition, so the options really differ.
+std::vector<prepared_ai_upload> prepare_describe_options(const project&, const std::string& description);
+// Try again: the four drawings the user just saw go along after the
+// upload's own images, as option-1.png to option-4.png, so their words can
+// point at them ("2, with the sky of 4").
+void attach_options(prepared_ai_upload&, const std::vector<raster>& shown);
 prepared_ai_upload prepare_describe(const project&, const std::string& description);
 // The layers a described scene is asked for, near to far.
 std::vector<std::string> describe_planes(int sheets);

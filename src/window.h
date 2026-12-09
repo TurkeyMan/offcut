@@ -184,13 +184,29 @@ private:
     rap::text_view* describe_text_ = nullptr;
     rap::spin* describe_layers_ = nullptr;
     rap::button* describe_go_ = nullptr;
+    // Four drawings to choose from, in rounds: different takes on the words,
+    // then subtle variations of the pick, then fixes for what's still wrong,
+    // until nothing is. Each round can be drawn again with added words.
+    enum class choose_round
+    {
+        takes,
+        variations,
+        fixes,
+    };
     struct describe_options;
     std::shared_ptr<describe_options> options_;
+    rap::widget* chooser_bar_ = nullptr;
+    rap::label* chooser_title_ = nullptr;
+    rap::entry* chooser_more_ = nullptr;
+    void start_round(choose_round, uint32_t item, uint32_t version, const std::string& more);
+    void try_round_again();
+    void end_rounds(const std::string& why);
+    void sync_chooser();
     std::vector<std::unique_ptr<rap::image>> option_images_;
     std::vector<rap::rect_f> option_rects_;
     int option_hover_ = -1;
     void describe_scene();
-    void pick_option(int);
+    void pick_option(int, bool stop = false);
     void paint_options(rap::painter&, rap::size_f);
     bool options_pointer(const rap::pointer_event&);
   // the bottom bar's Next for the open stage

@@ -1715,6 +1715,17 @@ int main(int argc, char** argv)
                             a.text.contains("the sky or background") && a.text.contains(palette_text(default_palette(5))),
                         ("Describe prompt incomplete: " + a.text).c_str());
                 require(describe_planes(5).size() == 5 && describe_planes(2).size() == 2, "Describe planes don't match the layer count");
+                // Four takes, each its own look and palette (a colour per layer).
+                const auto takes = prepare_describe_options(d, "a lighthouse");
+                require(takes.size() == 4, "Describe should offer four takes");
+                for (size_t i = 0; i < takes.size(); ++i)
+                {
+                    require(int(takes[i].words.palette.size()) == 5 && !takes[i].words.look.empty(), "A take lacks its palette or look");
+                    for (size_t j = i + 1; j < takes.size(); ++j)
+                        require(takes[i].words.palette != takes[j].words.palette && takes[i].words.look != takes[j].words.look, "Two takes are alike");
+                    const auto t = assemble_prompt(prompts(), d.options, takes[i].words);
+                    require(t.text.contains(takes[i].words.look) && t.text.contains(palette_text(takes[i].words.palette)), "A take's prompt lacks its look");
+                }
                 rejects([&] { prepare_describe(d, "  \n"); }, "Empty description accepted");
             }
 #ifdef OFFCUT_HAS_DEPTH

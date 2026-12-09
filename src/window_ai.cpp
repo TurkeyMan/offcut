@@ -5,6 +5,7 @@
 #include <chrono>
 #include <cmath>
 #include <format>
+#include <future>
 #include "ai_json.h"
 #include "ai_workflow.h"
 #include "auto_loop.h"
@@ -255,20 +256,29 @@ const layer* editor_window::selected_item() const
 struct editor_window::describe_options
 {
     std::weak_ptr<project> doc;
-    std::shared_ptr<prepared_ai_upload> upload;
+    choose_round round = choose_round::takes;
+    std::string description;      // the words the takes were drawn from
+    uint32_t item = 0, version = 0;  // variations and fixes: the drawing they start from
+    // One per drawing, in step: its request (look, palette, words) and result.
+    std::vector<std::shared_ptr<prepared_ai_upload>> uploads;
     std::vector<ai_result> results;
 };
 void editor_window::describe_scene()
 {
-    auto p = current();
-    if (!p || p->busy)
-        return;
     const auto text = describe_text_->text();
     if (text.find_first_not_of(" \t\r\n") == std::string::npos)
     {
         flash("Say what the box should show, in a few words, then Draw 4 options.");
         return;
     }
+    options_.reset();
+    start_round(choose_round::takes, 0, 0, {});
+}
+void editor_window::start_round(choose_round round, uint32_t item, uint32_t version, const std::string& more)
+{
+    auto p = current();
+    if (!p || p->busy)
+        return;
     if (offer_settings())
         return;
     ai_accounts accounts;
@@ -288,11 +298,73 @@ void editor_window::describe_scene()
               [this] { show_settings(app_.ui, window_.get(), settings_page::ai_providers); });
         return;
     }
-    auto upload = std::make_shared<prepared_ai_upload>();
+    // Drawing this round again: the four just shown go along, numbered.
+    const auto previous = options_ && options_->round == round ? options_ : nullptr;
+    const auto description = previous ? previous->description : describe_text_->text();
+    const bool extra = more.find_first_not_of(" \t\r\n") != std::string::npos;
+    std::string about;
+    if (previous)
+        about = "The images named option-1 to option-4 are the four drawings the user was just shown, numbered as they saw them.";
+    if (extra)
+        about += (about.empty() ? "" : " ") + std::string("The user adds: ") + more;
+    std::vector<std::shared_ptr<prepared_ai_upload>> uploads;
     try
     {
-        *upload = prepare_describe(*p, text);
-        choose_ai_account(*upload, *drawer);
+        std::vector<prepared_ai_upload> made;
+        if (round == choose_round::takes)
+        {
+            made = prepare_describe_options(*p, description);
+            if (!about.empty())
+                for (auto& u : made)
+                    u.words.look += "\n" + about;
+        }
+        else
+        {
+            const int index = p->find_layer(item);
+            const auto* v = index >= 0 ? find_version(p->layers[size_t(index)], version) : nullptr;
+            if (!v)
+                throw std::runtime_error("The drawing these build on was removed.");
+            // Variations keep the drawing and vary one kind of detail each;
+            // fixes take the problems Offcut found, a different way each.
+            static const char* vary[] = {
+                "A subtle variation: keep the composition, layers and colours; vary only the outlines and small details of the shapes.",
+                "A subtle variation: keep the composition, layers and colours; vary only the main subject's pose and gesture.",
+                "A subtle variation: keep the composition, layers and colours; vary only the foreground shapes along the bottom and sides.",
+                "A subtle variation: keep the composition, layers and colours; vary only the distant shapes and the skyline.",
+            };
+            static const char* fix[] = {
+                "Fix the problems by thickening thin parts and joining loose pieces to the neighbours of their own colour.",
+                "Fix the problems by simplifying: merge or leave out the small details that cause them.",
+                "Fix the problems by reshaping: let each problem piece rest on the ground, or reach the frame.",
+                "Fix the problems by moving each problem detail onto a larger shape of its own colour, or into the layer behind.",
+            };
+            for (int i = 0; i < 4; ++i)
+            {
+                std::string words = round == choose_round::variations ? vary[i] : std::string(fix[i]) + " Problems found: " + v->findings;
+                if (!about.empty())
+                    words += "\n" + about;
+                auto u = prepare_refinement(*p, item, version, ai_task::refine, words);
+                // Its own colours, front to back, so its layers stay as they are.
+                if (auto palette = parse_palette(v->palette); !palette.empty())
+                {
+                    u.options.layers = int(palette.size());
+                    u.words.palette = std::move(palette);
+                }
+                made.push_back(std::move(u));
+            }
+        }
+        for (auto& u : made)
+        {
+            if (previous)
+            {
+                std::vector<raster> shown;
+                for (const auto& r : previous->results)
+                    shown.push_back(r.image);
+                attach_options(u, shown);
+            }
+            choose_ai_account(u, *drawer);
+            uploads.push_back(std::make_shared<prepared_ai_upload>(std::move(u)));
+        }
     }
     catch (const std::exception& e)
     {
@@ -301,24 +373,52 @@ void editor_window::describe_scene()
     }
     const auto account = *drawer;
     auto key_of = test_key_ ? test_key_ : std::function<std::string(const ai_account&)>(load_account_key);
+    static const char* doing[] = {"Drawing 4 different takes", "Drawing 4 variations of your pick", "Drawing 4 ways to fix it"};
+    const std::string what = doing[int(round)];
     with_ai_folder(p,
-                   [this, p, upload, account, key_of](std::filesystem::path parent)
+                   [this, p, uploads, account, key_of, round, item, version, description, what](std::filesystem::path parent)
                    {
                        if (p->busy)
                            return;
-                       auto results = std::make_shared<std::vector<ai_result>>();
+                       // Per drawing: its result, or empty when that request failed.
+                       auto results = std::make_shared<std::vector<std::optional<ai_result>>>();
                        auto weak = std::weak_ptr<void>(alive_);
                        p->ai_running = true;
                        app_.task(
-                           p, std::format("Drawing 4 options with {} · {}…", account.name, upload->endpoint.model),
-                           [upload, parent, account, key_of, results](project& r)
+                           p, std::format("{} with {} · {}…", what, account.name, uploads.front()->endpoint.model),
+                           [uploads, parent, account, key_of, results](project& r)
                            {
                                std::string key;
                                try
                                {
                                    key = key_of(account);
-                                   *results = request_ai_options(*upload, 4, key, parent, r.cancel.get());
-                                   r.activity = std::format("{} drawings: pick one on the canvas.", results->size());
+                                   // Each drawing is its own request, all at once.
+                                   std::vector<std::future<ai_result>> pending;
+                                   for (const auto& u : uploads)
+                                       pending.push_back(std::async(std::launch::async,
+                                                                    [u, &key, &parent, &r]
+                                                                    {
+                                                                        return u->images.empty() ? request_ai_options(*u, 1, key, parent, r.cancel.get()).at(0)
+                                                                                                 : request_ai_image(*u, key, parent, r.cancel.get());
+                                                                    }));
+                                   std::exception_ptr first;
+                                   for (auto& f : pending)
+                                   {
+                                       try
+                                       {
+                                           results->push_back(f.get());
+                                       }
+                                       catch (...)
+                                       {
+                                           results->push_back(std::nullopt);
+                                           if (!first)
+                                               first = std::current_exception();
+                                       }
+                                   }
+                                   const auto made = std::ranges::count_if(*results, [](const auto& x) { return x.has_value(); });
+                                   if (!made)
+                                       std::rethrow_exception(first);
+                                   r.activity = std::format("{} drawings: pick one on the canvas.", made);
                                }
                                catch (const ai_cancelled&)
                                {
@@ -329,44 +429,116 @@ void editor_window::describe_scene()
                                    throw std::runtime_error(account.name + ": " + redact_ai_secret(ai_failure_detail(e), key));
                                }
                            },
-                           [this, weak, p, upload, results](bool success)
+                           [this, weak, p, uploads, results, round, item, version, description](bool success)
                            {
-                               if (weak.expired() || !success || results->empty())
+                               if (weak.expired() || !success)
                                    return;
-                               options_ = std::make_shared<describe_options>(describe_options{p, upload, std::move(*results)});
+                               auto o = std::make_shared<describe_options>();
+                               o->doc = p;
+                               o->round = round;
+                               o->item = item;
+                               o->version = version;
+                               o->description = description;
+                               for (size_t i = 0; i < results->size(); ++i)
+                                   if ((*results)[i])
+                                   {
+                                       o->uploads.push_back(uploads[i]);
+                                       o->results.push_back(std::move(*(*results)[i]));
+                                   }
+                               if (o->results.empty())
+                                   return;
+                               options_ = std::move(o);
                                option_images_.clear();
                                option_hover_ = -1;
+                               chooser_more_->set_text("");
+                               sync_chooser();
                                canvas_->invalidate();
                            },
-                           "Describe a scene");
+                           "Draw options");
                    });
 }
-void editor_window::pick_option(int i)
+void editor_window::try_round_again()
+{
+    const auto o = options_;
+    if (!o || o->doc.lock() != current())
+        return;
+    start_round(o->round, o->item, o->version, chooser_more_->text());
+}
+void editor_window::end_rounds(const std::string& why)
+{
+    options_.reset();
+    option_images_.clear();
+    sync_chooser();
+    if (!why.empty())
+        flash(why);
+    canvas_->invalidate();
+}
+void editor_window::sync_chooser()
+{
+    const auto o = options_;
+    const bool on = o && o->doc.lock() == current();
+    chooser_bar_->set_visible(on);
+    if (!on)
+        return;
+    static const char* title[] = {"Not quite? Say more, and draw 4 new takes:", "Not quite? Say more, and draw 4 new variations:",
+                                  "Not quite? Say more, and draw 4 new fixes:"};
+    chooser_title_->set_text(title[int(o->round)]);
+}
+void editor_window::pick_option(int i, bool stop)
 {
     const auto o = options_;
     auto p = o ? o->doc.lock() : nullptr;
     if (!o || !p || p != current() || p->busy || i < 0 || i >= int(o->results.size()))
         return;
-    auto upload = o->upload;
+    auto upload = o->uploads[size_t(i)];
     auto result = o->results[size_t(i)];
-    const auto g = dimensions(p->options);
-    // The drawing is the whole frame: fitted to the working canvas, it's
-    // both the new item's picture and its first draft.
-    result.image = fit_raster(result.image, g.w, g.h);
-    upload->composition = result.image;
-    options_.reset();
-    option_images_.clear();
-    canvas_->invalidate();
-    const auto description = upload->words.description;
+    if (o->round == choose_round::takes)
+    {
+        // A take is the whole frame: fitted to the working canvas, it's both
+        // the new item's picture and its first draft.
+        const auto g = dimensions(p->options);
+        result.image = fit_raster(result.image, g.w, g.h);
+        upload->composition = result.image;
+    }
+    const auto round = o->round;
+    end_rounds({});
+    const auto description = o->description;
+    // What was kept: the item, its new version and what's still wrong with it.
+    struct kept
+    {
+        uint32_t item = 0, version = 0;
+        int issues = 0;
+    };
+    auto out = std::make_shared<kept>();
+    auto weak = std::weak_ptr<void>(alive_);
     app_.task(
         p, "Making the layers from your pick…",
-        [upload, result, description](project& r)
+        [upload, result, description, round, out](project& r)
         {
             const int index = apply_ai_result(r, *upload, result);
-            r.layers[size_t(index)].notes = description;
+            auto& l = r.layers[size_t(index)];
+            if (round == choose_round::takes)
+                l.notes = description;
             r.step = work_step::layers;
+            out->item = l.id;
+            out->version = l.version;
+            const auto* v = find_version(l, l.version);
+            out->issues = v ? std::max(0, v->issues) : 0;
         },
-        {}, "Use a described scene");
+        [this, weak, out, round, stop](bool success)
+        {
+            if (weak.expired() || !success)
+                return;
+            if (stop)
+                flash("Kept it. Draw it differently (in Layers) can carry on later.");
+            else if (round == choose_round::takes)
+                start_round(choose_round::variations, out->item, out->version, {});
+            else if (out->issues)
+                start_round(choose_round::fixes, out->item, out->version, {});
+            else
+                flash("No defects left: every piece is held and wide enough to cut.");
+        },
+        "Use a drawing");
 }
 void editor_window::paint_options(painter& painter, size_f size)
 {
@@ -386,8 +558,13 @@ void editor_window::paint_options(painter& painter, size_f size)
     painter.rect({0, 0, size.w, size.h}, 0, color{24, 27, 29, 235}, std::nullopt);
     const text_style heading{.fg = color{231, 224, 209}, .bold = true, .size = 18};
     const text_style body{.fg = color{163, 176, 176}};
-    painter.text({24, 16}, "Pick one", heading);
-    painter.text({24, 46}, "Click the drawing to build on. Esc: none of these.", body);
+    static const char* heading_text[] = {"Pick a direction", "Pick the best version", "Pick a fix"};
+    static const char* body_text[] = {
+        "Four different takes. Click one to keep it and see 4 variations of it; Shift+click keeps it and stops. Esc: none of these.",
+        "Small variations of your pick. Click one to keep it; Offcut checks it and offers fixes if it needs any. Shift+click: keep it and stop.",
+        "Four ways to fix what Offcut found. Click one to keep it; Shift+click keeps it and stops. Esc: none of these."};
+    painter.text({24, 16}, heading_text[int(o->round)], heading);
+    painter.text({24, 46}, body_text[int(o->round)], body);
     const int n = int(option_images_.size());
     const int columns = n > 1 ? 2 : 1, rows = (n + columns - 1) / columns;
     const float top = 76, pad = 16;
@@ -402,6 +579,9 @@ void editor_window::paint_options(painter& painter, size_f size)
         painter.rect({dst.x - 3, dst.y - 3, dst.w + 6, dst.h + 6}, 4, std::nullopt, hot ? rap::paint{theme_color::highlight} : rap::paint{color{90, 96, 98}});
         if (hot)
             painter.rect({dst.x - 1, dst.y - 1, dst.w + 2, dst.h + 2}, 3, std::nullopt, rap::paint{theme_color::highlight});
+        // Numbered as the words for Try again can name them.
+        painter.rect({dst.x + 10, dst.y + 10, 48, 48}, 24, color{24, 27, 29, 230}, rap::paint{color{240, 236, 226}});
+        painter.text({dst.x + 26, dst.y + 15}, std::to_string(i + 1), text_style{.fg = color{240, 236, 226}, .bold = true, .size = 26});
         option_rects_.push_back(dst);
     }
 }
@@ -422,7 +602,7 @@ bool editor_window::options_pointer(const pointer_event& e)
         canvas_->invalidate();
     }
     if (e.type == pointer_event_type::press && e.button == 1 && at >= 0)
-        pick_option(at);
+        pick_option(at, (e.modifiers & mod_shift) != 0);
     return true;  // the drawings cover the canvas
 }
 
