@@ -592,6 +592,69 @@ raster auto_overlay(const std::vector<cut_layer>& cuts, const validation& v)
     paint(v.thin, {165, 82, 0});
     return image;
 }
+int tidy_locally(project& p, uint32_t item, int passes, std::string* said)
+{
+    int added = 0;
+    for (int pass = 0; pass < passes; ++pass)
+    {
+        auto& l = item_of(p, item);
+        const auto* v = find_version(l, l.version);
+        if (!v)
+            break;
+        const auto palette = parse_palette(v->palette);
+        if (palette.empty())
+            break;
+        const auto found = rebuild_sheets(p);
+        if (found.floating.empty() && found.thin.empty())
+            break;
+        local_ops_input in;
+        in.palette = palette;
+        in.options = p.options;
+        in.options.layers = int(palette.size());
+        in.image = snapped_picture(p.cuts, palette);
+        in.measurements = measurements_json(found, p.options);
+        // The measurement ids: floating first, then thin, m1 up (capped at 200).
+        // First pass thickens; the second merges what's still too thin.
+        std::string ops = "[";
+        int id = 0;
+        const auto add = [&](const char* op)
+        {
+            ops += std::format("{}{{\"op\":\"{}\",\"target\":\"m{}\"}}", id ? "," : "", op, id + 1);
+            ++id;
+        };
+        for (size_t i = 0; i < found.floating.size() && id < 200; ++i)
+            add("push_back");
+        for (size_t i = 0; i < found.thin.size() && id < 200; ++i)
+            add(pass ? "remove" : "thicken");
+        in.ops = ops + "]";
+        const auto result = apply_local_ops(in);
+        if (result.applied.empty() || !result.image.valid())
+            break;
+        item_version tidy;
+        tidy.parent = v->id;
+        tidy.image = result.image;
+        tidy.task = "Offcut's tidy";
+        tidy.palette = v->palette;
+        tidy.run = v->run;
+        tidy.round = v->round;
+        tidy.style = v->style;
+        tidy.notes = v->notes;
+        tidy.created = now_iso();
+        tidy.explanation = std::format("Offcut {} {} {}, no AI.", pass ? "merged" : "tidied", result.applied.size(),
+                                       result.applied.size() == 1 ? "piece" : "pieces");
+        const auto id_added = add_version(l, std::move(tidy));
+        const auto checked = rebuild_sheets(p);
+        auto* t = find_version(item_of(p, item), id_added);
+        t->issues = checked.count();
+        t->findings = describe_findings(checked, p.options);
+        t->measurements = measurements_json(checked, p.options);
+        t->score = auto_round_score(t->measurements);
+        ++added;
+        if (said)
+            *said += (said->empty() ? "" : " ") + t->explanation;
+    }
+    return added;
+}
 raster mark_problems(const raster& drawing, const validation& v, int canvas_w, int canvas_h)
 {
     auto image = drawing;

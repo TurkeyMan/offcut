@@ -784,11 +784,20 @@ void editor_window::pick_option(int i, bool stop)
             auto& l = r.layers[size_t(index)];
             if (new_item)
                 l.notes = description;
+            // Offcut tidies the geometry itself first (thin parts, loose
+            // pieces); only what that can't settle goes to the AI.
+            const auto id = l.id;
+            std::string said;
+            if (const auto* v = find_version(l, l.version); v && v->issues > 0)
+                tidy_locally(r, id, 2, &said);
+            auto& kept_item = r.layers[size_t(r.find_layer(id))];
             r.step = before;
-            out->item = l.id;
-            out->version = l.version;
-            const auto* v = find_version(l, l.version);
+            out->item = id;
+            out->version = kept_item.version;
+            const auto* v = find_version(kept_item, kept_item.version);
             out->issues = v ? std::max(0, v->issues) : 0;
+            if (!said.empty())
+                r.activity = said + (out->issues ? std::format(" {} still to refine.", out->issues) : " Nothing left to refine.");
         },
         [this, weak, out, stop, token](bool success)
         {

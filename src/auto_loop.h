@@ -143,6 +143,13 @@ raster auto_overlay(const std::vector<cut_layer>& cuts, const validation&);
 // colour no palette uses), for the image model to refine exactly there.
 // Piece positions are on the canvas_w × canvas_h working canvas.
 raster mark_problems(const raster& drawing, const validation&, int canvas_w, int canvas_h);
+// Offcut's own refinement of an AI drawing's current version, no AI call:
+// loose pieces pushed back to a layer that holds them, thin parts thickened
+// to Min. width, and what still can't be thickened merged into its
+// surroundings. Each pass that changes anything is a new version, checked;
+// at most `passes`. Returns how many versions it added; `said` gets what
+// was done, in words.
+int tidy_locally(project&, uint32_t item, int passes = 2, std::string* said = nullptr);
 // The picture the sheets show front to back, each in its palette colour: the
 // version as the import snapped it, at the frame's working size (what
 // apply_local_ops takes).

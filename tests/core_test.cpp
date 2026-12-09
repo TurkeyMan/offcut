@@ -1758,6 +1758,35 @@ int main(int argc, char** argv)
                         }
                     }
                 }
+                {
+                    // Offcut's tidy: a 3 px stroke (under Min. width) on an AI
+                    // drawing is thickened or merged locally, with no AI.
+                    project t;
+                    t.options.layers = 3;
+                    const auto pal = default_palette(3);
+                    const auto g = dimensions(t.options);
+                    raster drawing{g.w, g.h, std::vector<uint8_t>(size_t(g.w) * g.h * 4, 255)};
+                    for (int y = 0; y < g.h; ++y)
+                        for (int x = 0; x < g.w; ++x)
+                        {
+                            const auto& c = border(x, y, g) ? pal[0] : (x >= g.w / 2 && x < g.w / 2 + 3) ? pal[1] : pal[2];
+                            std::copy(c.begin(), c.end(), drawing.rgba.begin() + (size_t(y) * g.w + x) * 4);
+                        }
+                    auto u = prepare_describe(t, "a stroke");
+                    u.palette = palette_text(pal);
+                    u.composition = drawing;
+                    ai_result made;
+                    made.image = drawing;
+                    const int index = apply_ai_result(t, u, made);
+                    const auto item = t.layers[size_t(index)].id;
+                    const int before = find_version(t.layers[size_t(index)], t.layers[size_t(index)].version)->issues;
+                    std::string said;
+                    const int added = tidy_locally(t, item, 2, &said);
+                    const auto& l = t.layers[size_t(t.find_layer(item))];
+                    const int after = find_version(l, l.version)->issues;
+                    require(before > 0 && added >= 1 && after < before && !said.empty(),
+                            std::format("Offcut's tidy didn't help: {} issues before, {} after, {} versions", before, after, added).c_str());
+                }
                 // Four takes, each its own look and palette (a colour per layer).
                 const auto takes = prepare_describe_options(d, "a lighthouse");
                 require(takes.size() == 4, "Describe should offer four takes");
