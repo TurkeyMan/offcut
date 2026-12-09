@@ -71,7 +71,7 @@ public:
     // Makes a version current; the pipeline follows (Versions strip click).
     void show_version(int layer, uint32_t version);
     std::string review_line() const;  // the review bar as text, for tests
-    bool reviewing() const;           // the review bar is showing
+    bool reviewing() const;           // "This draft" asks for an answer
     // For the smoke test and snapshots: the open Send dialog, pressing its
     // Send, and providers and keys that never touch Settings or Credential
     // Manager (a loopback mock).
@@ -101,6 +101,7 @@ public:
     rap::window* plan_window() const;
 
     class layer_model;
+    class depth_model;
     class sheet_model;
 
 private:
@@ -139,8 +140,6 @@ private:
     void follow_up(ai_task, const std::string& instructions, const std::string& chips, const std::string& review);
     void sync_review();
     void sync_versions();
-    void paint_versions(rap::painter&, rap::size_f);
-    bool versions_pointer(const rap::pointer_event&);
     const rap::image* version_thumbnail(const layer&, uint32_t version);
     const layer* selected_item() const;
     void cancel_ai();
@@ -179,7 +178,8 @@ private:
     void sync_lists();
     void sync_tool_row();
     void sync_guidance();
-    void sync_next();  // the bottom bar's Next for the open stage
+    void sync_next();
+  // the bottom bar's Next for the open stage
     // A message in the guidance bar for `seconds`, with an action button when given.
     void flash(std::string message, int seconds = 5, std::string action = {}, std::function<void()> act = {});
     // Canvas geometry: the frame's rectangle on screen.
@@ -200,11 +200,25 @@ private:
     rap::canvas *canvas_ = nullptr, *stages_ = nullptr;
     rap::list *layers_list_ = nullptr, *sheets_list_ = nullptr;
     std::unique_ptr<layer_model> layer_rows_;
+    // ③ Layers: the layers front to back, the count's live split, the
+    // build check and the earlier drafts.
+    std::unique_ptr<depth_model> depth_rows_;
+    rap::list* depth_list_ = nullptr;
+    rap::slider* layer_slider_ = nullptr;
+    rap::label* build_check_ = nullptr;
+    rap::subscription split_timer_;
+    void layer_count_moved();
+    void run_split();
+    void depth_chosen();
+    void sync_layers_page();
+    rap::menu drafts_menu();
     std::unique_ptr<sheet_model> sheet_rows_;
     rap::stack *panel_ = nullptr, *properties_ = nullptr, *tool_options_ = nullptr;
     // The bottom bar's two pages: "guidance" and "review" (the review bar,
     // for the AI loop, is a placeholder until that work lands).
     rap::stack* bottom_bar_ = nullptr;
+    rap::widget* review_box_ = nullptr;  // Layers' "This draft"
+    bool review_shown_ = false;
     rap::label *review_status_ = nullptr, *review_text_ = nullptr;
     rap::button *review_send_ = nullptr, *review_cancel_ = nullptr, *show_plan_ = nullptr;
     rap::widget* review_answers_ = nullptr;  // Use this … Discard, hidden while a follow-up runs
@@ -223,14 +237,12 @@ private:
     std::unique_ptr<rap::window> review_window_, record_window_, element_window_;
     // Versions strip: a painted canvas in a horizontal scroll.
     rap::widget *versions_box_ = nullptr, *placement_box_ = nullptr;
-    rap::canvas* versions_canvas_ = nullptr;
-    std::vector<std::pair<rap::rect_f, uint32_t>> version_hits_;
-    uint32_t strip_focus_ = 0;  // the version the strip's ⋯ menu acts on
+    uint32_t strip_focus_ = 0;  // the draft the ⋯ menu acts on
     std::map<std::string, std::unique_ptr<rap::image>> version_thumbs_;
     std::optional<ai_accounts> test_accounts_;
     std::function<std::string(const ai_account&)> test_key_;
     std::filesystem::path test_folder_;
-    rap::spin *width_ = nullptr, *height_ = nullptr, *border_ = nullptr, *bridge_ = nullptr, *layers_ = nullptr, *smooth_ = nullptr;
+    rap::spin *width_ = nullptr, *height_ = nullptr, *border_ = nullptr, *bridge_ = nullptr, *smooth_ = nullptr;
     rap::spin* gap_ = nullptr;
     rap::spin *top_ = nullptr, *bottom_ = nullptr, *left_ = nullptr, *right_ = nullptr;
     rap::spin* image_fields_[10] = {};  // X Y W H rotation · crop left top width height

@@ -572,7 +572,7 @@ void editor_window::start_ai(std::shared_ptr<project> p, std::shared_ptr<prepare
 
 bool editor_window::reviewing() const
 {
-    return bottom_bar_ && bottom_bar_->shown() == "review";
+    return review_shown_;
 }
 std::string editor_window::review_line() const
 {
@@ -581,14 +581,17 @@ std::string editor_window::review_line() const
 void editor_window::sync_review()
 {
     auto p = current();
-    if (!p || !bottom_bar_)
+    if (!p || !review_box_)
         return;
     const auto* l = selected_item();
     const auto* v = l && l->version ? find_version(*l, l->version) : nullptr;
     const bool running = p->busy && p->ai_running && following_up_;
     const bool asking = auto_asking();
-    const bool show = running || (v && v->state == review_state::pending && !p->busy);
-    bottom_bar_->show(show ? "review" : "guidance");
+    // Only AI at work, or an Auto run asking after a round: a new draft is
+    // simply the draft, with the others under Earlier drafts.
+    const bool show = running || (asking && v && !p->busy);
+    review_box_->set_visible(show);
+    review_shown_ = show;
     if (!show)
     {
         review_line_.clear();
@@ -611,7 +614,7 @@ void editor_window::sync_review()
     else
     {
         const auto issues = v->issues < 0 ? std::string("not checked") : v->issues == 0 ? std::string("no issues") : std::format("{} {}", v->issues, v->issues == 1 ? "issue" : "issues");
-        status = std::format("Result {} · {} · {}{}", v->id, issues, seconds_text(v->seconds), v->round > 1 ? std::format(" · round {}", v->round) : "");
+        status = std::format("Draft {} · {} · took {}{}", v->id, issues, seconds_text(v->seconds), v->round > 1 ? std::format(" · round {}", v->round) : "");
         if (!v->plan.empty() && !v->run.empty())
         {
             // An Auto run: the best of its rounds, and what the run took in all.
@@ -625,12 +628,12 @@ void editor_window::sync_review()
         else if (!v->explanation.empty())
             text = "“" + v->explanation + "”";
         else
-            text = "Does this work as a shadowbox?";
+            text = "New from AI. Does it work as your shadowbox?";
     }
     review_status_->set_text(status);
     review_text_->set_text(text);
     review_text_->set_tooltip(chips_.empty() || running ? text : chip_instruction(chips(), chips_, p->options));
-    review_answers_->set_visible(!running && !asking);
+    review_answers_->set_visible(false);
     review_ask_->set_visible(!running && asking);
     review_cancel_->set_visible(running);
     review_cancel_->set_enabled(p->cancel && !p->cancel->load());
@@ -954,12 +957,8 @@ void editor_window::show_record_details(int index, uint32_t version)
     record_window_->show();
 }
 
-// -- Versions strip -------------------------------------------------------------
+// -- Drafts ---------------------------------------------------------------------
 
-namespace
-{
-constexpr float cell_w = 86, cell_h = 124, thumb_h = 70;
-}
 void editor_window::show_version(int index, uint32_t version)
 {
     auto p = current();
@@ -990,8 +989,7 @@ void editor_window::sync_versions()
     versions_box_->set_visible(show);
     if (!show)
         return;
-    if (versions_canvas_)
-        versions_canvas_->invalidate();
+
 }
 const rap::image* editor_window::version_thumbnail(const layer& l, uint32_t version)
 {
@@ -1012,128 +1010,6 @@ const rap::image* editor_window::version_thumbnail(const layer& l, uint32_t vers
         slot = app_.ui.create_image(small.width, small.height, pixel_format::rgba8, small.rgba.data(), size_t(small.width) * 4);
     }
     return slot.get();
-}
-void editor_window::paint_versions(painter& painter, size_f size)
-{
-    version_hits_.clear();
-    const auto* l = selected_item();
-    if (!l)
-        return;
-    painter.rect({0, 0, size.w, size.h}, 0, rap::paint{theme_color::base}, std::nullopt);
-    const auto cells = version_layout(*l);
-    const auto cell_of = [&](uint32_t id) -> const version_cell*
-    {
-        for (const auto& c : cells)
-            if (c.id == id)
-                return &c;
-        return nullptr;
-    };
-    const auto origin = [](const version_cell& c) { return point_f{4 + c.column * cell_w, 2 + c.row * cell_h}; };
-    // Runs: a band behind the versions of each run, so the strip reads by run.
-    std::vector<std::string> runs;
-    for (const auto& c : cells)
-        if (const auto* v = c.id ? find_version(*l, c.id) : nullptr)
-        {
-            const auto o = origin(c);
-            auto it = std::ranges::find(runs, v->run);
-            if (it == runs.end())
-                runs.push_back(v->run), it = runs.end() - 1;
-            const bool odd = (it - runs.begin()) % 2;
-            painter.rect({o.x - 1, o.y + thumb_h + 2, cell_w - 2, 4}, 2, odd ? rap::paint{theme_color::warning} : rap::paint{theme_color::accent}, std::nullopt);
-        }
-    // Branch rows hang from their parent.
-    for (const auto& c : cells)
-        if (c.id && c.row > 0)
-            if (const auto* v = find_version(*l, c.id))
-                if (const auto* parent = cell_of(v->parent); parent && parent->row != c.row)
-                {
-                    const auto a = origin(*parent), b = origin(c);
-                    if (c.column == 0 || cell_of(v->parent)->column + 1 == c.column)
-                    {
-                        painter.line({a.x + cell_w / 2 - 6, a.y + thumb_h + 8}, {a.x + cell_w / 2 - 6, b.y + thumb_h / 2}, rap::paint{theme_color::mid}, 1.5f);
-                        painter.line({a.x + cell_w / 2 - 6, b.y + thumb_h / 2}, {b.x, b.y + thumb_h / 2}, rap::paint{theme_color::mid}, 1.5f);
-                    }
-                }
-    const text_style small{.size = 8};
-    const text_style mark{.fg = rap::paint{theme_color::negative}, .bold = true, .size = 9};
-    for (const auto& c : cells)
-    {
-        const auto o = origin(c);
-        const rect_f box{o.x, o.y, cell_w - 6, thumb_h};
-        if (const auto* image = version_thumbnail(*l, c.id))
-        {
-            const auto dst = fit_inside(box, float(image->width()), float(image->height()));
-            painter.image(*image, {0, 0, float(image->width()), float(image->height())}, dst);
-        }
-        const bool current = l->version == c.id;
-        painter.rect(box, 2, std::nullopt, current ? rap::paint{theme_color::highlight} : rap::paint{theme_color::border});
-        if (current)
-            painter.rect({box.x + 1, box.y + 1, box.w - 2, box.h - 2}, 2, std::nullopt, rap::paint{theme_color::highlight});
-        if (c.id == strip_focus_ && !current)
-            painter.rect({box.x - 2, box.y - 2, box.w + 4, box.h + 4}, 3, std::nullopt, rap::paint{theme_color::accent});
-        const auto* v = c.id ? find_version(*l, c.id) : nullptr;
-        // Marks along the top: ✓ current, ⚑ to review, ●issues, ▲ drift.
-        std::string marks = std::format("{}", c.id);
-        if (current)
-            marks += " ✓";
-        if (v && v->state == review_state::pending)
-            marks += " ⚑";
-        painter.text({o.x + 2, o.y + thumb_h + 7}, marks, text_style{.bold = true, .size = 8});
-        if (v && v->issues >= 0)
-        {
-            const auto badge = std::format("●{}{}", v->issues, drifted(*l, *v) ? " ▲" : "");
-            const auto m = painter.measure(badge, mark);
-            painter.text({o.x + cell_w - 8 - m.w, o.y + thumb_h + 7}, badge, v->issues ? mark : text_style{.fg = rap::paint{theme_color::positive}, .size = 9});
-        }
-        // Caption: the instruction, else what was done.
-        std::string caption = !v ? std::string(l->type == layer_type::ai_illustration ? "composition" : "original")
-                              : !v->plan.empty() && !v->run.empty() ? std::format("{} · round {}", v->task, v->round)
-                              : !v->instructions.empty() ? "“" + v->instructions + "”"
-                              : !v->review.empty() && false ? v->review
-                                                            : std::string(v->task.empty() ? "AI" : v->task);
-        // Two short lines.
-        for (int line = 0; line < 2 && !caption.empty(); ++line)
-        {
-            size_t fit = caption.size();
-            while (fit > 1 && painter.measure(caption.substr(0, fit), small).w > cell_w - 8)
-            {
-                --fit;
-                while (fit > 1 && (static_cast<unsigned char>(caption[fit]) & 0xC0) == 0x80)
-                    --fit;
-            }
-            auto shown = caption.substr(0, fit);
-            if (line == 1 && fit < caption.size())
-                shown = shown.substr(0, shown.size() > 3 ? shown.size() - 3 : shown.size()) + "…";
-            painter.text({o.x + 2, o.y + thumb_h + 22 + line * 13}, shown, small);
-            caption = fit < caption.size() ? caption.substr(fit) : std::string();
-            caption.erase(0, caption.find_first_not_of(' '));
-        }
-        version_hits_.push_back({{o.x, o.y, cell_w - 4, cell_h - 4}, c.id});
-    }
-}
-bool editor_window::versions_pointer(const pointer_event& e)
-{
-    if (e.type != pointer_event_type::press)
-        return false;
-    auto p = current();
-    if (!p || p->selected_layer < 0 || p->selected_layer >= int(p->layers.size()))
-        return false;
-    for (const auto& [r, id] : version_hits_)
-        if (e.pos.x >= r.x && e.pos.x < r.x + r.w && e.pos.y >= r.y && e.pos.y < r.y + r.h)
-        {
-            strip_focus_ = id;
-            if (e.button == 3)
-            {
-                // Rapport has no canvas pop-up menu yet: right-click chooses
-                // the version the ⋯ menu acts on.
-                flash(std::format("Version {}: ⋯ above the strip shows its plan, refines, tries again or discards it.", id));
-                versions_canvas_->invalidate();
-            }
-            else if (e.button == 1)
-                show_version(p->selected_layer, id);
-            return true;
-        }
-    return false;
 }
 rap::menu editor_window::version_menu()
 {

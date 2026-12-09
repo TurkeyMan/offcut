@@ -5,6 +5,7 @@
 #include <format>
 #include <fstream>
 #include <iomanip>
+#include <mutex>
 #include <sstream>
 #include "director_helpers.h"
 #include "export.h"
@@ -199,9 +200,58 @@ void choose_ai_account(prepared_ai_upload& u, const ai_account& a)
     }
     assemble(u);
 }
+// What the sheets are made from: the settings, and each image's version,
+// visibility and placement (an item's versions never change once made).
+struct sheet_inputs
+{
+    transform_options options;
+    struct item
+    {
+        uint32_t id, version;
+        bool visible;
+        image_transform transform;
+        bool operator==(const item&) const = default;
+    };
+    std::vector<item> items;
+    bool operator==(const sheet_inputs&) const = default;
+};
+struct sheet_cache
+{
+    std::mutex lock;
+    std::vector<std::pair<sheet_inputs, std::shared_ptr<const sheet_result>>> made;  // most recent last
+};
+namespace
+{
+sheet_result cached_sheets(project& p)
+{
+    sheet_inputs in{p.options, {}};
+    for (const auto& l : p.layers)
+        in.items.push_back({l.id, l.version, l.visible, l.transform});
+    if (!p.sheets_made)
+        p.sheets_made = std::make_shared<sheet_cache>();
+    auto& cache = *p.sheets_made;
+    {
+        std::scoped_lock hold(cache.lock);
+        const auto it = std::ranges::find(cache.made, in, &decltype(cache.made)::value_type::first);
+        if (it != cache.made.end())
+        {
+            auto found = *it;
+            cache.made.erase(it);
+            cache.made.push_back(found);
+            return *found.second;
+        }
+    }
+    auto built = std::make_shared<const sheet_result>(make_sheets(p.layers, p.options));
+    std::scoped_lock hold(cache.lock);
+    cache.made.emplace_back(std::move(in), built);
+    if (cache.made.size() > 12)
+        cache.made.erase(cache.made.begin());
+    return *built;
+}
+}  // namespace
 validation rebuild_sheets(project& p)
 {
-    auto built = make_sheets(p.layers, p.options);
+    auto built = cached_sheets(p);
     p.cuts = std::move(built.layers);
     p.selected_cut = std::clamp(p.selected_cut, 0, std::max(0, int(p.cuts.size()) - 1));
     p.stale = false;

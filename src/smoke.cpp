@@ -241,7 +241,7 @@ rap::subscription ai_smoke_test(application& app, const std::string& endpoint, c
                                                     v.model.starts_with("gpt-image") && v.issues >= 0 && !v.request.empty() && !v.run.empty() &&
                                                     p->recent_instructions.front() == v.instructions,
                                                 "Version 1 record incomplete");
-                                        require(window.reviewing() && window.review_line().starts_with("Result 1"), "Review bar not shown");
+                                        require(window.reviewing() && window.review_line().starts_with("Draft 1"), "Review bar not shown");
                                         if (++*ticks < 3)
                                             return;
                                         require(app.ui.save_snapshot(window.native(), utf8(output / "review.png")), "Review snapshot failed");

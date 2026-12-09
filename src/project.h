@@ -27,6 +27,7 @@ struct pixel_rect
 // top-left, y down), scaled by mm_per_pixel and rotated clockwise about that
 // centre. An unplaced transform (mm_per_pixel 0) takes the project's
 // placement when drawn: images built in code before they are arranged.
+struct sheet_cache;  // ai_workflow.cpp
 struct image_transform
 {
     double x_mm = 0, y_mm = 0;
@@ -156,6 +157,7 @@ struct transform_options
     int size_preset = 9;  // Custom; dimension edits deliberately keep it Custom.
     bool landscape = false;
     double layer_gap_mm = 5;
+    bool operator==(const transform_options&) const = default;
 };
 struct frame_borders
 {
@@ -211,6 +213,10 @@ struct project
     view_mode view = view_mode::original;
     int selected_layer = -1, selected_cut = 0;  // -1: nothing selected
     work_step step = work_step::box;  // a new project starts at its box
+    // Sheets already made from these images and settings this session, so
+    // going back to a version shows its sheets at once (ai_workflow.cpp).
+    // Shared by the project's copies; never saved.
+    std::shared_ptr<sheet_cache> sheets_made;
     float zoom = 1, pan_x = 0, pan_y = 0;
     bool dirty = false, busy = false, stale = false;
     std::string activity;

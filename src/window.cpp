@@ -213,7 +213,7 @@ void editor_window::build()
                     {"move", L::hbox{L::check{"Snap to opening", true}.bind(snap_).tooltip("Edges snap to the opening within 3 mm. Hold Alt to place freely.")}},
                     {"crop", L::hbox{L::label{"Drag an edge to trim the image. Enter applies; Esc cancels."}}},
                     {"box", L::hbox{L::label{"Your box to scale. Set its size, border and spacer in the panel."}}},
-                    {"layers", L::hbox{L::label{"Each layer is one sheet of card. Make layers imagines your picture as layers."}}},
+                    {"layers", L::hbox{L::label{"Your picture split into layers of card. Click a layer on the right to light it up here."}}},
                     {"templates", L::hbox{L::label{"What you'll print or cut, sheet by sheet."}}},
                     {"sheets", L::hbox{L::label{"Select a sheet to highlight it in the stack. Floating pieces show in red."}}},
                 }
@@ -479,59 +479,82 @@ void editor_window::build()
                                            .margins()}
                                  .stretch(),
                          }},
+                        // ③ Layers: how many, what's on each front to back, whether
+                        // it can be built, and other ways to draw it
+                        // (docs/ui-rework.md, ③).
                         {"layers",
                          L::scroll{L::vbox{
-                             L::form{{"Layers", L::spin{2, 12, 7}.bind(layers_).on_changed(changed).tooltip(
-                                                    "Sheets of card, front to back, including the backing")}}
+                             L::form{{"How many",
+                                      L::slider{2, 12, 7}
+                                          .step(1, 1)
+                                          .show_value(0)
+                                          .snap()
+                                          .bind(layer_slider_)
+                                          .on_changed([this](double) { layer_count_moved(); })
+                                          .tooltip("Sheets of card, front to back, including the backing. The split redraws as you drag.")}}
                                  .align_group("inspector"),
-                             L::hbox{
-                                 L::button{"Make layers"}
-                                     .icon(generate_icon())
-                                     .tooltip("Imagine the picture as layers: with AI when a provider is set up, else on this computer (Ctrl+G)")
-                                     .on_click([this] { auto_button(); })
-                                     .handle(auto_),
-                                 L::menu_button{""}.tooltip("Local only, Plan only, Arrange for me, Options").on_menu([this] { return auto_menu(); }).handle(auto_more_),
-                                 L::spacer{},
-                                 L::menu_button{"AI"}
-                                     .icon(ai_icon())
-                                     .tooltip("Reimagine as shadowbox, Refine, Fix, and your own AI app's prompt, request and import")
-                                     .on_menu([this] { return ai_menu(); })
-                                     .handle(ai_),
-                             },
-                             L::label{"Each layer is one sheet of card, front to back. Make layers draws the picture as layers with AI, "
-                                      "or reduces it to that many colours on this computer."}
-                                 .wrap(),
-                             L::vbox{
-                                         L::hbox{
-                                             L::label{"VERSIONS"},
-                                             L::spacer{},
-                                             L::menu_button{"⋯"}
-                                                 .tooltip("The version last clicked: Show plan, Refine, Try again, Discard (right-click a version to choose it)")
-                                                 .on_menu([this] { return version_menu(); }),
-                                             L::button{"✦ Refine…"}
-                                                 .tooltip("Send the current version back to AI with your instructions")
-                                                 .on_click(
-                                                     [this]
-                                                     {
-                                                         if (auto p = current(); p && p->selected_layer >= 0 && p->selected_layer < int(p->layers.size()))
-                                                             refine_dialog(p->selected_layer, p->layers[p->selected_layer].version, ai_task::refine);
-                                                     }),
-                                         },
-                                         // A painted strip in a horizontal scroll: room for 15 versions
-                                         // across and three rows (widgets keep their built size).
-                                         L::scroll{L::canvas{}
-                                                       .focusable(false)
-                                                       .bind(versions_canvas_)
-                                                       .width(1300_px)
-                                                       .height(376_px)
-                                                       .on_paint([this](painter& painter, size_f size) { paint_versions(painter, size); })
-                                                       .on_pointer([this](const pointer_event& e) { return versions_pointer(e); })}
-                                             .horizontal()
-                                             .height(270_px),
-                                         L::label{"Click a version to use it. ✓ current · ⚑ to review · ●issues · ▲ more issues than the one it came from."}.wrap(),
-                                     }
-                                         .handle(versions_box_)
-                                         .visible(false),
+                             L::label{"FRONT TO BACK"},
+                             L::list{depth_columns(), depth_model_ptr(*depth_rows_)}
+                                 .selection(selection_mode::single)
+                                 .headers(false)
+                                 .row_height(48)
+                                 .soft_selection()
+                                 .bind(depth_list_)
+                                 .on_selection_changed([this] { depth_chosen(); })
+                                 .height(300_px),
+                             L::label{}.bind(build_check_).wrap(),
+                             L::group{"Draw it differently",
+                                      L::vbox{
+                                          L::hbox{
+                                              L::button{"Draw with AI"}
+                                                  .icon(ai_icon())
+                                                  .tooltip("AI draws your picture as layers; the drawing becomes your draft (Ctrl+G)")
+                                                  .on_click([this] { auto_button(); })
+                                                  .handle(auto_),
+                                              L::menu_button{""}.tooltip("On this computer only, Plan only, Arrange for me, Options").on_menu([this] { return auto_menu(); }).handle(auto_more_),
+                                              L::spacer{},
+                                              L::menu_button{"More"}
+                                                  .tooltip("Reimagine, Fix, and your own AI app's prompt, request and import")
+                                                  .on_menu([this] { return ai_menu(); })
+                                                  .handle(ai_),
+                                          },
+                                          L::hbox{
+                                              L::button{"Change something…"}
+                                                  .tooltip("Say what should change; AI draws a new draft from the one you have")
+                                                  .on_click(
+                                                      [this]
+                                                      {
+                                                          if (auto p = current(); p && p->selected_layer >= 0 && p->selected_layer < int(p->layers.size()))
+                                                              refine_dialog(p->selected_layer, p->layers[p->selected_layer].version, ai_task::refine);
+                                                      }),
+                                              L::spacer{},
+                                              L::menu_button{"Earlier drafts"}
+                                                  .tooltip("Every draft of this picture is kept: go back to one")
+                                                  .on_menu([this] { return drafts_menu(); })
+                                                  .handle(versions_box_)
+                                                  .visible(false),
+                                          },
+                                          // AI at work, or an Auto run asking after a round.
+                                          L::vbox{
+                                              L::label{}.bind(review_status_).wrap(),
+                                              L::label{}.bind(review_text_).wrap(),
+                                              L::hbox{
+                                                  L::button{"▶ Continue"}.tooltip("One more round: the director's next fix").on_click([this] { auto_continue(); }),
+                                                  L::button{"■ Stop"}.tooltip("Stop here and use the best round").on_click([this] { auto_stop(); }),
+                                              }
+                                                  .handle(review_ask_)
+                                                  .visible(false),
+                                              L::hbox{
+                                                  L::button{"Send"}.on_click([this] { review_send(); }).bind(review_send_),
+                                                  L::button{"Show plan"}.bind(show_plan_),
+                                              }
+                                                  .handle(review_answers_)
+                                                  .visible(false),
+                                              L::hbox{L::button{"Cancel"}.on_click([this] { cancel_ai(); }).bind(review_cancel_).visible(false), L::spacer{}},
+                                          }
+                                              .handle(review_box_)
+                                              .visible(false),
+                                      }},
                              L::spacer{},
                          }
                                        .margins()}},
@@ -620,51 +643,6 @@ void editor_window::build()
                     }),
             }
                 .margins()},
-                // Review: an AI result waiting for an answer (section 8). The
-                // status, then the question, the pending instruction from
-                // chips, or the plan's one-sentence explanation.
-                {"review", L::hbox{
-                               L::label{"AI result"}.bind(review_status_),
-                               L::label{"Does this work as a shadowbox?"}.bind(review_text_).ellipsize().stretch(),
-                               L::hbox{
-                                   L::button{"✓ Use this"}.tooltip("Keep this version as the item's current one").on_click([this] { review_use(); }),
-                                   L::button{"↻ Try again"}.tooltip("The same prompt again: a new drawing, kept beside this one").on_click([this] { review_try_again(); }),
-                                   L::menu_button{"Support"}.on_menu([this] { return chip_menu("Support"); }),
-                                   L::menu_button{"Likeness"}.on_menu([this] { return chip_menu("Likeness"); }),
-                                   L::menu_button{"Detail"}.on_menu([this] { return chip_menu("Detail"); }),
-                                   L::menu_button{"Colours"}.on_menu([this] { return chip_menu("Colours"); }),
-                                   L::button{"✎ Review…"}.tooltip("Write a review: what should change, sent as one refinement").on_click([this] { write_review(); }),
-                                   L::button{"Send"}.tooltip("Send the chosen answers as one refinement").on_click([this] { review_send(); }).bind(review_send_).visible(false),
-                                   L::button{"Show plan"}
-                                       .tooltip("The plan, prompt and record behind this result")
-                                       .on_click(
-                                           [this]
-                                           {
-                                               if (auto p = current(); p && p->selected_layer >= 0 && p->selected_layer < int(p->layers.size()))
-                                                   show_record(p->selected_layer, p->layers[p->selected_layer].version);
-                                           })
-                                       .bind(show_plan_),
-                                   L::button{"✕ Discard"}.tooltip("Remove this result; the version before it is current again").on_click([this] { review_discard(); }),
-                               }
-                                   .handle(review_answers_),
-                               // Ask after each round: the round's result, then Continue or Stop.
-                               L::hbox{
-                                   L::button{"▶ Continue"}.tooltip("One more round: the director's next fix").on_click([this] { auto_continue(); }),
-                                   L::button{"■ Stop"}.tooltip("Stop here and show the best round").on_click([this] { auto_stop(); }),
-                                   L::button{"Show plan"}
-                                       .tooltip("The plan this run draws from")
-                                       .on_click(
-                                           [this]
-                                           {
-                                               if (auto p = current(); p && p->selected_layer >= 0 && p->selected_layer < int(p->layers.size()))
-                                                   show_record(p->selected_layer, p->layers[p->selected_layer].version);
-                                           }),
-                               }
-                                   .handle(review_ask_)
-                                   .visible(false),
-                               L::button{"Cancel"}.on_click([this] { cancel_ai(); }).bind(review_cancel_).visible(false),
-                           }
-                               .margins()},
             }
                 .bind(bottom_bar_),
         }}}.size(160_ch, 50_lines)
@@ -1033,7 +1011,8 @@ void editor_window::refresh()
         edges_[i]->set_enabled(p->options.placement == placement_mode::touch_edges);
     }
     sync(bridge_, p->options.bridge_mm);
-    sync(layers_, p->options.layers);
+    if (std::lround(layer_slider_->value()) != p->options.layers)
+        layer_slider_->set_value(p->options.layers);
     sync(smooth_, p->options.smoothing);
     sync(gap_, p->options.layer_gap_mm);
     connect_->set_checked(p->options.connect);
@@ -1055,9 +1034,10 @@ void editor_window::refresh()
         flash(p->activity, 12);
     watched_ = p.get();
     watched_busy_ = p->busy;
-    sync_guidance();
     sync_versions();
     sync_review();
+    sync_layers_page();
+    sync_guidance();
 }
 void editor_window::sync_tool_row()
 {
@@ -1221,7 +1201,7 @@ void editor_window::edit_options(bool custom_size)
     o.height_mm = height_->value();
     o.border_mm = border_->value();
     o.bridge_mm = bridge_->value();
-    o.layers = int(layers_->value());
+    o.layers = int(std::lround(layer_slider_->value()));
     o.smoothing = int(smooth_->value());
     o.connect = connect_->checked();
     o.layer_gap_mm = gap_->value();
@@ -1549,6 +1529,12 @@ void editor_window::sync_guidance()
         text = paused + ": Continue or Stop it from its result.";
         action = "Show result";
         guidance_do_ = [this] { show_paused_result(); };
+    }
+    else if (!p->busy && review_shown_ && p->step != work_step::layers)
+    {
+        text = "Auto is waiting after a round: Continue or Stop it in Layers.";
+        action = "Show it";
+        guidance_do_ = [this] { set_stage(work_step::layers); };
     }
     else if (!p->busy)
         switch (g.action)

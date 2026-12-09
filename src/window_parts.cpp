@@ -330,10 +330,181 @@ public:
 private:
     editor_window& w_;
 };
+// ③'s layers, front to back: what's on each, and whether it can be built.
+class editor_window::depth_model : public list_model
+{
+public:
+    explicit depth_model(editor_window& w) : w_(w) {}
+    std::shared_ptr<project> shown;
+    size_t rows = 0;
+    using list_model::notify_changed;
+    using list_model::notify_reset;
+    size_t row_count() const override { return rows; }
+    std::string text(size_t row, size_t column) const override
+    {
+        if (!shown || row >= shown->cuts.size())
+            return {};
+        const size_t n = shown->cuts.size();
+        if (column == 1)
+            return std::format("Layer {}{}", row + 1, row == 0 ? " · front" : row + 1 == n ? " · backing" : "");
+        if (column == 2)
+        {
+            if (row + 1 < n && frame_only(shown->cuts[row], shown->options))
+                return "nothing on it";
+            if (row < w_.floating_.size() && w_.floating_[row])
+                return std::format("{} loose", w_.floating_[row]);
+            return "✓";
+        }
+        return {};
+    }
+    text_style style(size_t row, size_t column) const override
+    {
+        text_style s;
+        if (column == 2)
+            s.fg = text(row, 2) == "✓" ? rap::paint{theme_color::positive} : rap::paint{theme_color::negative};
+        return s;
+    }
+    std::string tooltip(size_t row, size_t column, point_f) const override
+    {
+        if (column != 2)
+            return {};
+        const auto t = text(row, 2);
+        return t == "✓"             ? "Every piece reaches the frame"
+               : t == "nothing on it" ? "Only the frame: nothing in the picture landed on this layer"
+                                      : "Pieces that reach no edge would fall out of the card";
+    }
+    void paint(size_t row, size_t column, painter& p, const cell_info& cell) const override
+    {
+        if (shown && column == 0 && row < shown->cuts.size())
+            paint_thumbnail(p, cell, w_.sheet_thumbnail(row), false);
+    }
+
+private:
+    editor_window& w_;
+};
+void editor_window::depth_chosen()
+{
+    auto p = current();
+    if (!p || syncing_ || !depth_list_)
+        return;
+    const auto sel = depth_list_->selection();
+    if (sel.empty() || sel.front() >= p->cuts.size())
+        return;
+    p->selected_cut = int(sel.front());
+    if (p->view == view_mode::original)
+        p->view = view_mode::assembled;
+    update_preview();
+}
+void editor_window::sync_layers_page()
+{
+    auto p = current();
+    auto& m = *depth_rows_;
+    const size_t n = p ? p->cuts.size() : 0;
+    const bool same = m.shown == p && m.rows == n;
+    m.shown = p;
+    m.rows = n;
+    if (same)
+    {
+        if (n)
+            m.notify_changed(0, n);
+    }
+    else
+        m.notify_reset();
+    if (!p)
+        return;
+    if (n && p->selected_cut >= 0 && p->selected_cut < int(n))
+    {
+        const bool was = std::exchange(syncing_, true);
+        depth_list_->select({size_t(p->selected_cut)});
+        syncing_ = was;
+    }
+    // Can it be built? The first thing that stops it, in words.
+    std::string check;
+    if (p->layers.empty())
+        check = "Add a picture first (Picture, Ctrl+2).";
+    else if (p->busy)
+        check = p->activity;
+    else if (p->cuts.empty())
+        check = "No layers yet: drag How many, or Draw with AI.";
+    else if (p->stale)
+        check = "⟳ Out of date: your picture or box changed. Make layers (in the bar below) splits it again.";
+    else
+    {
+        size_t empty = 0, loose = 0;
+        for (size_t i = 0; i + 1 < n; ++i)
+            empty += frame_only(p->cuts[i], p->options);
+        for (size_t i = 0; i < floating_.size(); ++i)
+            loose += floating_[i];
+        if (empty)
+            check = std::format("⚠ {} {} nothing on {}: fewer layers, or rest the picture on the bottom (Picture).", empty, empty == 1 ? "layer has" : "layers have",
+                                empty == 1 ? "it" : "them");
+        else if (loose)
+            check = std::format("⚠ {} loose {} would fall out: they reach no edge. Remove floating pieces (Box, More) takes them away.", loose,
+                                loose == 1 ? "piece" : "pieces");
+        else
+            check = std::format("✓ Can be built: {} layers, every piece reaches the frame.", n);
+    }
+    build_check_->set_text(check);
+}
+void editor_window::layer_count_moved()
+{
+    if (syncing_)
+        return;
+    edit_options();
+    // The split follows the slider once it rests a moment.
+    split_timer_ = app_.ui.timer(350, false, [this] { run_split(); });
+}
+void editor_window::run_split()
+{
+    auto p = current();
+    if (!p || p->layers.empty())
+        return;
+    if (p->busy)
+    {
+        split_timer_ = app_.ui.timer(350, false, [this] { run_split(); });
+        return;
+    }
+    if (p->stale || p->cuts.empty() || int(p->cuts.size()) != p->options.layers)
+        generate();
+}
+rap::menu editor_window::drafts_menu()
+{
+    auto p = current();
+    const auto* l = selected_item();
+    if (!p || !l)
+        return {};
+    rap::menu m;
+    const int index = p->selected_layer;
+    const auto add = [&](auto& self, uint32_t id, int depth) -> void
+    {
+        const auto* v = id ? find_version(*l, id) : nullptr;
+        std::string label = std::string(size_t(std::max(0, depth - 1)) * 3, ' ') + (depth > 1 ? "↳ " : "");
+        if (!v)
+            label += l->type == layer_type::ai_illustration ? "Composition" : "Original picture";
+        else
+        {
+            label += std::format("Draft {} · {}", id, v->task.empty() ? std::string("AI") : v->task);
+            if (!v->instructions.empty())
+                label += ": “" + (v->instructions.size() > 40 ? v->instructions.substr(0, 40) + "…" : v->instructions) + "”";
+            if (v->issues > 0)
+                label += std::format("  ({} {})", v->issues, v->issues == 1 ? "issue" : "issues");
+        }
+        std::string escaped;
+        for (char c : label)
+            escaped += c == '_' ? std::string("__") : std::string(1, c);
+        m.push_back({.label = escaped, .action = [this, index, id] { show_version(index, id); }, .enabled = !p->busy, .checked = l->version == id, .radio = true});
+        for (const auto& c : l->versions)
+            if (c.id != id && (c.parent == id || (id == 0 && c.parent != 0 && !find_version(*l, c.parent))))
+                self(self, c.id, depth + 1);
+    };
+    add(add, 0, 0);
+    return m;
+}
 // Here, where the list models are complete types.
 editor_window::editor_window(application& a, project_tab first) : app_(a)
 {
     layer_rows_ = make_layer_model(*this);
+    depth_rows_ = std::make_unique<depth_model>(*this);
     sheet_rows_ = make_sheet_model(*this);
     build();
     insert(std::move(first));
@@ -354,6 +525,14 @@ rap::list_model* layer_model_ptr(editor_window::layer_model& m)
 rap::list_model* sheet_model_ptr(editor_window::sheet_model& m)
 {
     return &m;
+}
+rap::list_model* depth_model_ptr(editor_window::depth_model& m)
+{
+    return &m;
+}
+std::vector<column> depth_columns()
+{
+    return {{.title = "Preview", .width = 54_px, .painted = true}, {.title = "Layer", .stretch = true}, {.title = "Check", .width = 12_ch}};
 }
 std::vector<column> layer_columns()
 {
