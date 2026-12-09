@@ -95,6 +95,11 @@ std::filesystem::path default_depth_model()
 #endif
     return {};
 }
+std::optional<depth_field> estimate_depth(const raster& picture, const std::filesystem::path& model)
+{
+    auto m = load(model);
+    return estimate(*m, picture);
+}
 bool install_depth_estimator(const std::filesystem::path& model)
 {
     std::error_code ec;

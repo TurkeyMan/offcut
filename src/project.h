@@ -217,6 +217,7 @@ struct project
     // going back to a version shows its sheets at once (ai_workflow.cpp).
     // Shared by the project's copies; never saved.
     std::shared_ptr<sheet_cache> sheets_made;
+    std::string split_method;  // how the sheets' layers were decided (session only)
     float zoom = 1, pan_x = 0, pan_y = 0;
     bool dirty = false, busy = false, stale = false;
     std::string activity;

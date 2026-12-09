@@ -1791,6 +1791,7 @@ void editor_window::generate(std::function<void()> then)
         {
             auto made = make_sheets(r.layers, r.options);
             r.cuts = std::move(made.layers);
+            r.split_method = made.method;
             r.selected_cut = 0;
             r.stale = false;
             r.dirty = true;

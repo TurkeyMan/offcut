@@ -851,7 +851,7 @@ depth_regions find_depth_regions(const raster& picture, const depth_field& depth
         }
     return {w, h, std::move(label), std::move(region), std::move(weight)};
 }
-tone_map band_depth_regions(const depth_regions& r, int layers)
+tone_map band_depth_regions(const depth_regions& r, int layers, float spread)
 {
     const int w = r.width, h = r.height, n = std::clamp(layers, 1, 255);
     const size_t count = size_t(w) * h, regions = r.depth.size();
@@ -859,8 +859,26 @@ tone_map band_depth_regions(const depth_regions& r, int layers)
     if (!count || n == 1 || r.label.size() != count)
         return map;
     const auto& label = r.label;
-    const auto& region = r.depth;
     const auto& weight = r.weight;
+    // The estimate compresses distance: everything far reads as about
+    // equally far, so sky, mountains and lake would share one band. Mixing
+    // in each region's place in the area-weighted order of depths spreads
+    // the bands over the picture as well as over depth.
+    std::vector<float> region(r.depth);
+    {
+        std::vector<size_t> by_depth(regions);
+        std::iota(by_depth.begin(), by_depth.end(), size_t(0));
+        std::ranges::sort(by_depth, [&](size_t a, size_t b) { return r.depth[a] < r.depth[b]; });
+        double all = 0, run = 0;
+        for (const auto wt : weight)
+            all += wt;
+        for (const auto k : by_depth)
+        {
+            const double place = all > 0 ? (run + weight[k] / 2) / all : 0;
+            run += weight[k];
+            region[k] = float((1 - spread) * r.depth[k] + spread * place);
+        }
+    }
     // Bands where the scene separates: a 1D k-means of the regions' depths,
     // weighted by area, started from even quantiles.
     std::vector<size_t> order(regions);
@@ -940,14 +958,31 @@ sheet_result simplified(const std::vector<source_image>& sources, const transfor
                 const int sx = std::clamp(x, g.left, g.w - g.right - 1), sy = std::clamp(y, g.top, g.h - g.bottom - 1);
                 std::copy_n(r.rgba.begin() + (size_t(sy) * g.w + sx) * 4, 4, r.rgba.begin() + (size_t(y) * g.w + x) * 4);
             }
-    // By depth where this computer can estimate it; else by brightness.
-    if (const auto regions = picture_depth(r))
-        return build_sheets(band_depth_regions(*regions, o.layers), o);
+    // By depth where this computer can estimate it; else by brightness. The
+    // estimate sees the opening only: the frame is card whatever it shows.
+    const int ow = g.w - g.left - g.right, oh = g.h - g.top - g.bottom;
+    if (ow > 0 && oh > 0)
+        if (const auto regions = picture_depth(cropped(r, {double(g.left), double(g.top), double(ow), double(oh)})))
+        {
+            const auto inside = band_depth_regions(*regions, o.layers);
+            tone_map map{g.w, g.h, std::vector<uint8_t>(size_t(g.w) * g.h)};
+            for (int y = 0; y < g.h; ++y)
+                for (int x = 0; x < g.w; ++x)
+                {
+                    const int sx = std::clamp(x - g.left, 0, inside.width - 1), sy = std::clamp(y - g.top, 0, inside.height - 1);
+                    map.indices[size_t(y) * g.w + x] = inside.indices[size_t(sy) * inside.width + sx];
+                }
+            auto out = build_sheets(map, o);
+            out.method = "by depth, estimated on this computer";
+            return out;
+        }
     const auto gray = luminance(r, o.smoothing);
     tone_map map{r.width, r.height, std::vector<uint8_t>(gray.size())};
     for (size_t i = 0; i < gray.size(); ++i)
         map.indices[i] = uint8_t(std::clamp(int(gray[i] * o.layers), 0, o.layers - 1));
-    return build_sheets(map, o);
+    auto out = build_sheets(map, o);
+    out.method = depth_split_available() ? "by brightness: the depth estimate failed" : "by brightness: no depth model on this computer";
+    return out;
 }
 }  // namespace
 std::vector<cut_layer> masks_from_images(const std::vector<source_image>& images, const transform_options& o)
@@ -1635,6 +1670,7 @@ sheet_result make_sheets(const std::vector<layer>& layers, const transform_optio
             kept.layers = int(palette.size());
         auto imported = layers_from_illustration(flatten(layers, kept), kept, palette, true);
         sheet_result out{std::move(imported.layers), std::move(imported.removed_per_layer), std::move(imported.removed)};
+        out.method = "from the AI drawing's colours";
         out.tones_found = imported.tones_found;
         return out;
     }

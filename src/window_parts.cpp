@@ -443,6 +443,8 @@ void editor_window::sync_layers_page()
                                 loose == 1 ? "piece" : "pieces");
         else
             check = std::format("✓ Can be built: {} layers, every piece reaches the frame.", n);
+        if (!p->split_method.empty())
+            check += "\nSplit " + p->split_method + ".";
     }
     build_check_->set_text(check);
 }

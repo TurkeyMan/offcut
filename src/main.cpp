@@ -1,5 +1,9 @@
 #ifdef OFFCUT_HAS_DEPTH
+#include <cmath>
+#include <format>
 #include "depth.h"
+#include "export.h"
+#include "image_io.h"
 #endif
 #include <cstdio>
 #include <cstdlib>
@@ -19,6 +23,41 @@ int main(int argc, char** argv)
     if (const int result = offcut::director_command(argc, argv); result >= 0)
         return result;
 #ifdef OFFCUT_HAS_DEPTH
+    // offcut --depth <image> <folder>: the depth estimate and its bands, as
+    // pictures, to see what the split works from.
+    if (argc == 4 && std::string_view(argv[1]) == "--depth")
+    {
+        try
+        {
+            const auto picture = offcut::read_image(offcut::from_utf8(argv[2])).image;
+            const auto folder = offcut::from_utf8(argv[3]);
+            std::filesystem::create_directories(folder);
+            const auto d = offcut::estimate_depth(picture);
+            if (!d)
+                throw std::runtime_error("No depth estimate.");
+            offcut::raster grey{d->width, d->height, std::vector<uint8_t>(size_t(d->width) * d->height * 4, 255)};
+            for (size_t i = 0; i < d->nearness.size(); ++i)
+                std::fill_n(grey.rgba.begin() + i * 4, 3, uint8_t(std::lround(d->nearness[i] * 255)));
+            offcut::write_png(grey, folder / "depth.png");
+            const auto regions = offcut::find_depth_regions(picture, *d);
+            for (int n : {3, 5, 7})
+                for (float spread : {0.f, .5f, 1.f})
+            {
+                const auto map = offcut::band_depth_regions(regions, n, spread);
+                offcut::raster bands{map.width, map.height, std::vector<uint8_t>(map.indices.size() * 4, 255)};
+                for (size_t i = 0; i < map.indices.size(); ++i)
+                    std::fill_n(bands.rgba.begin() + i * 4, 3, uint8_t(255 - map.indices[i] * 255 / std::max(1, n - 1)));
+                offcut::write_png(bands, folder / std::format("bands-{}-{}.png", n, int(spread * 10)));
+            }
+            std::printf("Wrote depth.png and bands-3/5/7.png (white is near) to %s\n", argv[3]);
+            return 0;
+        }
+        catch (const std::exception& e)
+        {
+            std::fprintf(stderr, "offcut --depth: %s\n", e.what());
+            return 1;
+        }
+    }
     offcut::install_depth_estimator();  // the local split by depth
 #endif
     offcut::application app(**ui);

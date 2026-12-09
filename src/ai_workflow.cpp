@@ -253,6 +253,7 @@ validation rebuild_sheets(project& p)
 {
     auto built = cached_sheets(p);
     p.cuts = std::move(built.layers);
+    p.split_method = built.method;
     p.selected_cut = std::clamp(p.selected_cut, 0, std::max(0, int(p.cuts.size()) - 1));
     p.stale = false;
     p.dirty = true;

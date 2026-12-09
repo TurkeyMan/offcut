@@ -105,7 +105,9 @@ struct depth_regions
     std::vector<double> weight;
 };
 depth_regions find_depth_regions(const raster& picture, const depth_field& depth);
-tone_map band_depth_regions(const depth_regions&, int layers);
+// spread: 0 bands by depth alone; 1 by the regions' order in depth alone,
+// so each band covers a like share of the picture.
+tone_map band_depth_regions(const depth_regions&, int layers, float spread = .85f);
 // A piece of card worth telling the user (and a model) about: which sheet,
 // where its centre is in working-canvas pixels, and how big it is.
 struct piece_note
@@ -120,6 +122,7 @@ struct sheet_result
     std::vector<size_t> removed_per_layer;
     std::vector<piece_note> removed;  // the floating pieces removed, specks included
     int tones_found = 0;              // an AI result's distinct tones (1% or more); 0 not measured
+    std::string method;               // how the layers were decided, in words
 };
 // A common working-canvas tone map becomes depth-limited sheets with hidden
 // connectivity support. Neither route asks an image model to produce SVG.
