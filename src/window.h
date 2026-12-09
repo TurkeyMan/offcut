@@ -179,6 +179,20 @@ private:
     void sync_tool_row();
     void sync_guidance();
     void sync_next();
+    // ① Describe it: four drawings from words, painted over the canvas to
+    // pick from (window_ai.cpp).
+    rap::text_view* describe_text_ = nullptr;
+    rap::spin* describe_layers_ = nullptr;
+    rap::button* describe_go_ = nullptr;
+    struct describe_options;
+    std::shared_ptr<describe_options> options_;
+    std::vector<std::unique_ptr<rap::image>> option_images_;
+    std::vector<rap::rect_f> option_rects_;
+    int option_hover_ = -1;
+    void describe_scene();
+    void pick_option(int);
+    void paint_options(rap::painter&, rap::size_f);
+    bool options_pointer(const rap::pointer_event&);
   // the bottom bar's Next for the open stage
     // A message in the guidance bar for `seconds`, with an action button when given.
     void flash(std::string message, int seconds = 5, std::string action = {}, std::function<void()> act = {});

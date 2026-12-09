@@ -1,7 +1,12 @@
-# Describe a scene: a project from words alone (docs/ux-design.md section 10).
-# Not wired up yet; written so the flow can use it.
-# Placeholders: {description} {references}
-Task: create a shadowbox illustration from a description.
+# Describe a scene: a picture from words alone, drawn straight as a layered
+# shadowbox (docs/ui-rework.md, ①). Sent first; the user's style and the
+# three-line output spec (output.txt) follow. {planes} lists the layers near
+# to far with their colours (describe_planes in ai_workflow.cpp).
+# Placeholders: {sheets} {description} {planes} {references}
+Draw the flat front design of a layered paper shadowbox, seen straight on: {sheets} flat paper layers, each depth one flat colour, nearer layers overlapping further ones.
 The scene: {description}
-Compose it for this frame from the start, so that every part is held by the scene itself.
+Compose it for this box from the start, as a paper artist would: a few large, clear shapes on each layer, bold readable silhouettes, and real depth between the layers. Nothing hangs in mid-air: every shape stands on the ground, rises from the frame, or overlaps a shape of its own layer.
+Layers, near to far:
+{planes}
+Put the scene's own elements on these layers, nearest in front; each layer keeps its colour and its place in the depth order.
 {references}

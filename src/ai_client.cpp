@@ -647,6 +647,61 @@ ai_reply edit_ai_image(const ai_endpoint& endpoint, const std::string& prompt, c
     throw std::runtime_error("The native AI provider connection currently requires Windows.");
 #endif
 }
+std::vector<ai_reply> generate_ai_images(const ai_endpoint& endpoint, const std::string& prompt, int count, const std::string& key,
+                                         const std::atomic_bool* cancel)
+{
+    check_cancel(cancel);
+    validate_ai_endpoint(endpoint);
+    if (endpoint.provider_id != "openai" && endpoint.provider_id != "custom")
+        throw std::runtime_error("Describing a picture needs an OpenAI or OpenAI-compatible image entry (Settings → AI providers).");
+#ifdef _WIN32
+    const auto start = std::chrono::steady_clock::now();
+    std::string json = "{\"model\":" + ai_json_quote(endpoint.model) + ",\"prompt\":" + ai_json_quote(prompt) +
+                       ",\"n\":" + std::to_string(std::clamp(count, 1, 10)) + ",\"size\":" + ai_json_quote(endpoint.size);
+    if (!endpoint.quality.empty())
+        json += ",\"quality\":" + ai_json_quote(endpoint.quality);
+    json += "}";
+    ai_multipart body{"application/json", std::vector<uint8_t>(json.begin(), json.end())};
+    std::string base = endpoint.base_url;
+    while (base.ends_with('/'))
+        base.pop_back();
+    const auto response = http(base + "/images/generations", "POST", &body, key, cancel);
+    check_http(response, key);
+    const auto root = json_reader(std::string_view(reinterpret_cast<const char*>(response.bytes.data()), response.bytes.size())).parse();
+    std::vector<ai_reply> out;
+    const auto seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+    for (int i = 0; i < 10; ++i)
+    {
+        const auto at = std::to_string(i);
+        ai_reply r;
+        if (const auto* encoded = json_at(root, {"data", at, "b64_json"}); encoded && encoded->kind == json_value::string && !encoded->text.empty())
+            r.png = decode_ai_base64(encoded->text);
+        else if (const auto* location = json_at(root, {"data", at, "url"}); location && location->kind == json_value::string)
+        {
+            auto image = http(location->text, "GET", nullptr, "", cancel);
+            check_http(image, key);
+            r.png = std::move(image.bytes);
+        }
+        else
+            break;
+        if (ai_image_extension(r.png).empty())
+            throw std::runtime_error("The provider did not return a PNG, JPEG or WebP image.");
+        r.seconds = seconds;
+        if (const auto* usage = json_at(root, {"usage"}); usage && out.empty())
+            r.usage_json = json_dump(*usage, key);
+        out.push_back(std::move(r));
+    }
+    if (out.empty())
+        throw std::runtime_error("The provider returned no image.");
+    check_cancel(cancel);
+    return out;
+#else
+    (void)prompt;
+    (void)count;
+    (void)key;
+    throw std::runtime_error("The native AI provider connection currently requires Windows.");
+#endif
+}
 std::string get_ai_models_json(const std::string& url, const std::string& key, const std::atomic_bool* cancel, bool missing_ok)
 {
     check_cancel(cancel);

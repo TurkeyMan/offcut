@@ -73,6 +73,16 @@ ai_result request_ai_image(const prepared_ai_upload&, const std::string& key, co
 // review, rebuilds the sheets and records the validation findings on it.
 // Returns the item's index.
 int apply_ai_result(project&, const prepared_ai_upload&, const ai_result&);
+// Describe: `count` drawings from the prompt alone, each saved beside the
+// request (ai_request.cpp).
+std::vector<ai_result> request_ai_options(const prepared_ai_upload&, int count, const std::string& key, const std::filesystem::path& parent,
+                                          const std::atomic_bool* cancel = nullptr);
+// Describe a scene: a new picture from words alone, drawn straight as the
+// layered draft (describe-scene.txt). choose_ai_account then sets the
+// provider and assembles the prompt.
+prepared_ai_upload prepare_describe(const project&, const std::string& description);
+// The layers a described scene is asked for, near to far.
+std::vector<std::string> describe_planes(int sheets);
 // Both, as one job (the --ai-live run and the mock smoke test).
 std::filesystem::path run_ai_roundtrip(project&, const prepared_ai_upload&, const std::string& key, const std::filesystem::path& parent,
                                        const std::atomic_bool* cancel = nullptr);

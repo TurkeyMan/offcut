@@ -66,6 +66,35 @@ std::string joined(const std::vector<std::string>& parts)
     return out;
 }
 }  // namespace
+std::vector<std::string> describe_planes(int sheets)
+{
+    sheets = std::max(2, sheets);
+    std::vector<std::string> planes{"the frame border and the nearest foreground, along the bottom and reaching in from the sides"};
+    if (sheets >= 3)
+        planes.push_back("the main subject, large, standing on the ground");
+    static const char* distance[] = {"the middle distance", "the far distance", "the farther distance, paler", "the farthest distance, palest",
+                                     "high clouds meeting the top border"};
+    for (int i = 0; int(planes.size()) < sheets - 1; ++i)
+        planes.push_back(distance[std::min(i, 4)]);
+    planes.push_back("the sky or background, one flat colour, nothing in it");
+    return planes;
+}
+prepared_ai_upload prepare_describe(const project& p, const std::string& description)
+{
+    if (description.find_first_not_of(" \t\r\n") == std::string::npos)
+        throw std::runtime_error("Say what the box should show.");
+    prepared_ai_upload out;
+    out.task = ai_task::describe_scene;
+    out.options = p.options;
+    out.run = new_run_id();
+    out.frame_width_mm = p.options.width_mm;
+    out.frame_height_mm = p.options.height_mm;
+    out.words.task = ai_task::describe_scene;
+    out.words.description = description;
+    out.words.style = p.ai_style;
+    out.words.planes = describe_planes(p.options.layers);
+    return out;
+}
 prepared_ai_upload prepare_ai_upload(const project& p)
 {
     if (std::ranges::none_of(p.layers, [](const auto& s) { return s.visible && s.image.valid(); }))
@@ -282,14 +311,14 @@ void read_usage(item_version::role_usage& u, const std::string& json)
 int apply_ai_result(project& p, const prepared_ai_upload& u, const ai_result& r)
 {
     int index = -1;
-    if (u.task == ai_task::reimagine && !u.item)
+    if ((u.task == ai_task::reimagine || u.task == ai_task::describe_scene) && !u.item)
     {
         // A new item over its sources, which are hidden, not deleted.
         layer item;
         int n = 1;
         for (const auto& l : p.layers)
             n += l.type == layer_type::ai_illustration;
-        item.name = n == 1 ? "AI illustration" : std::format("AI illustration {}", n);
+        item.name = u.task == ai_task::describe_scene ? "Described scene" : n == 1 ? "AI illustration" : std::format("AI illustration {}", n);
         item.type = layer_type::ai_illustration;
         item.image = u.composition;
         item.notes = u.words.notes;

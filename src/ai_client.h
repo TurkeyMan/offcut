@@ -100,6 +100,10 @@ ai_http_result ai_http(const std::string& url, const std::string& method, const 
 // worker thread and waits for HANDLE_CLOSING before releasing callback state.
 ai_reply edit_ai_image(const ai_endpoint&, const std::string& prompt, const std::vector<ai_image>&, const std::string& key,
                        const std::atomic_bool* cancel = nullptr);
+// Text to image (/images/generations): `count` drawings from the prompt
+// alone, one reply each.
+std::vector<ai_reply> generate_ai_images(const ai_endpoint&, const std::string& prompt, int count, const std::string& key,
+                                         const std::atomic_bool* cancel = nullptr);
 bool native_ai_supported();
 // Generic Windows Credential Manager entries, one per configured provider.
 bool ai_key_saved(const std::string& target);

@@ -137,7 +137,7 @@ void editor_window::paint(painter& painter, size_f size)
         const text_style ink{.fg = color{90, 86, 76}, .bold = true, .size = 20};
         const text_style hint{.fg = color{120, 116, 104}};
         centred("Drop a picture here", dst.y + dst.h * .45f, ink);
-        centred("once the box is the size you want", dst.y + dst.h * .45f + 36, hint);
+        centred("or describe what it shows, in the panel", dst.y + dst.h * .45f + 36, hint);
     }
     if (p->step == work_step::layers && p->view == view_mode::original)
     {
@@ -676,7 +676,15 @@ bool editor_window::key(const key_event& e)
     switch (e.key)
     {
         case rap::key::escape:
-            if (cropping_)
+            if (options_)
+            {
+                // None of these: the drawings stay in the AI requests folder.
+                options_.reset();
+                option_images_.clear();
+                flash("Dropped the four drawings. Change the description and Draw 4 options again.");
+                canvas_->invalidate();
+            }
+            else if (cropping_)
                 end_crop(false);
             else if (drag_ != drag_kind::none && drag_ != drag_kind::pan && p->selected_layer >= 0)
             {

@@ -9,7 +9,7 @@ guidance_text guidance_for(const project& p, const std::vector<size_t>& floating
     if (p.busy)
         return {p.activity, guidance_level::info, guidance_action::none};
     if (p.layers.empty() && p.cuts.empty())
-        return {"Set your box, then add a picture: drop one here, or choose Next.", guidance_level::info, guidance_action::add_images};
+        return {"Set your frame's size and edge, then describe what the box shows, or drop pictures here.", guidance_level::info, guidance_action::add_images};
     if (p.cuts.empty())
     {
         if (std::ranges::none_of(p.layers, [](const layer& l) { return l.visible; }))

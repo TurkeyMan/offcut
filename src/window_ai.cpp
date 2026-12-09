@@ -250,6 +250,182 @@ const layer* editor_window::selected_item() const
     return p && p->selected_layer >= 0 && p->selected_layer < int(p->layers.size()) ? &p->layers[size_t(p->selected_layer)] : nullptr;
 }
 
+// -- Describe it (①) -----------------------------------------------------------
+
+struct editor_window::describe_options
+{
+    std::weak_ptr<project> doc;
+    std::shared_ptr<prepared_ai_upload> upload;
+    std::vector<ai_result> results;
+};
+void editor_window::describe_scene()
+{
+    auto p = current();
+    if (!p || p->busy)
+        return;
+    const auto text = describe_text_->text();
+    if (text.find_first_not_of(" \t\r\n") == std::string::npos)
+    {
+        flash("Say what the box should show, in a few words, then Draw 4 options.");
+        return;
+    }
+    if (offer_settings())
+        return;
+    ai_accounts accounts;
+    try
+    {
+        accounts = ai_accounts_now();
+    }
+    catch (const std::exception& e)
+    {
+        app_.ui.message(window_.get(), {.icon = message_spec::icon::error, .title = "AI providers", .text = e.what()});
+        return;
+    }
+    const auto* drawer = drawing_account(accounts);
+    if (!drawer)
+    {
+        flash("Drawing needs an image provider: Settings → AI providers → Draws with.", 20, "AI providers…",
+              [this] { show_settings(app_.ui, window_.get(), settings_page::ai_providers); });
+        return;
+    }
+    auto upload = std::make_shared<prepared_ai_upload>();
+    try
+    {
+        *upload = prepare_describe(*p, text);
+        choose_ai_account(*upload, *drawer);
+    }
+    catch (const std::exception& e)
+    {
+        flash(e.what());
+        return;
+    }
+    const auto account = *drawer;
+    auto key_of = test_key_ ? test_key_ : std::function<std::string(const ai_account&)>(load_account_key);
+    with_ai_folder(p,
+                   [this, p, upload, account, key_of](std::filesystem::path parent)
+                   {
+                       if (p->busy)
+                           return;
+                       auto results = std::make_shared<std::vector<ai_result>>();
+                       auto weak = std::weak_ptr<void>(alive_);
+                       p->ai_running = true;
+                       app_.task(
+                           p, std::format("Drawing 4 options with {} · {}…", account.name, upload->endpoint.model),
+                           [upload, parent, account, key_of, results](project& r)
+                           {
+                               std::string key;
+                               try
+                               {
+                                   key = key_of(account);
+                                   *results = request_ai_options(*upload, 4, key, parent, r.cancel.get());
+                                   r.activity = std::format("{} drawings: pick one on the canvas.", results->size());
+                               }
+                               catch (const ai_cancelled&)
+                               {
+                                   throw;
+                               }
+                               catch (const std::exception& e)
+                               {
+                                   throw std::runtime_error(account.name + ": " + redact_ai_secret(ai_failure_detail(e), key));
+                               }
+                           },
+                           [this, weak, p, upload, results](bool success)
+                           {
+                               if (weak.expired() || !success || results->empty())
+                                   return;
+                               options_ = std::make_shared<describe_options>(describe_options{p, upload, std::move(*results)});
+                               option_images_.clear();
+                               option_hover_ = -1;
+                               canvas_->invalidate();
+                           },
+                           "Describe a scene");
+                   });
+}
+void editor_window::pick_option(int i)
+{
+    const auto o = options_;
+    auto p = o ? o->doc.lock() : nullptr;
+    if (!o || !p || p != current() || p->busy || i < 0 || i >= int(o->results.size()))
+        return;
+    auto upload = o->upload;
+    auto result = o->results[size_t(i)];
+    const auto g = dimensions(p->options);
+    // The drawing is the whole frame: fitted to the working canvas, it's
+    // both the new item's picture and its first draft.
+    result.image = fit_raster(result.image, g.w, g.h);
+    upload->composition = result.image;
+    options_.reset();
+    option_images_.clear();
+    canvas_->invalidate();
+    const auto description = upload->words.description;
+    app_.task(
+        p, "Making the layers from your pick…",
+        [upload, result, description](project& r)
+        {
+            const int index = apply_ai_result(r, *upload, result);
+            r.layers[size_t(index)].notes = description;
+            r.step = work_step::layers;
+        },
+        {}, "Use a described scene");
+}
+void editor_window::paint_options(painter& painter, size_f size)
+{
+    option_rects_.clear();
+    const auto o = options_;
+    if (!o || o->doc.lock() != current())
+        return;
+    if (option_images_.size() != o->results.size())
+    {
+        option_images_.clear();
+        for (const auto& r : o->results)
+        {
+            const auto small = contain(r.image, 720);
+            option_images_.push_back(app_.ui.create_image(small.width, small.height, pixel_format::rgba8, small.rgba.data(), size_t(small.width) * 4));
+        }
+    }
+    painter.rect({0, 0, size.w, size.h}, 0, color{24, 27, 29, 235}, std::nullopt);
+    const text_style heading{.fg = color{231, 224, 209}, .bold = true, .size = 18};
+    const text_style body{.fg = color{163, 176, 176}};
+    painter.text({24, 16}, "Pick one", heading);
+    painter.text({24, 46}, "Click the drawing to build on. Esc: none of these.", body);
+    const int n = int(option_images_.size());
+    const int columns = n > 1 ? 2 : 1, rows = (n + columns - 1) / columns;
+    const float top = 76, pad = 16;
+    const float cw = (size.w - pad * (columns + 1)) / columns, ch = (size.h - top - pad * (rows + 1)) / rows;
+    for (int i = 0; i < n; ++i)
+    {
+        const auto& image = *option_images_[size_t(i)];
+        const rect_f cell{pad + (i % columns) * (cw + pad), top + pad + (i / columns) * (ch + pad), cw, ch};
+        const auto dst = fit_inside(cell, float(image.width()), float(image.height()));
+        painter.image(image, {0, 0, float(image.width()), float(image.height())}, dst);
+        const bool hot = i == option_hover_;
+        painter.rect({dst.x - 3, dst.y - 3, dst.w + 6, dst.h + 6}, 4, std::nullopt, hot ? rap::paint{theme_color::highlight} : rap::paint{color{90, 96, 98}});
+        if (hot)
+            painter.rect({dst.x - 1, dst.y - 1, dst.w + 2, dst.h + 2}, 3, std::nullopt, rap::paint{theme_color::highlight});
+        option_rects_.push_back(dst);
+    }
+}
+bool editor_window::options_pointer(const pointer_event& e)
+{
+    if (!options_ || options_->doc.lock() != current())
+        return false;
+    int at = -1;
+    for (size_t i = 0; i < option_rects_.size(); ++i)
+    {
+        const auto& r = option_rects_[i];
+        if (e.pos.x >= r.x && e.pos.x < r.x + r.w && e.pos.y >= r.y && e.pos.y < r.y + r.h)
+            at = int(i);
+    }
+    if (at != option_hover_)
+    {
+        option_hover_ = at;
+        canvas_->invalidate();
+    }
+    if (e.type == pointer_event_type::press && e.button == 1 && at >= 0)
+        pick_option(at);
+    return true;  // the drawings cover the canvas
+}
+
 // -- Send to AI ----------------------------------------------------------------
 
 void editor_window::reimagine()

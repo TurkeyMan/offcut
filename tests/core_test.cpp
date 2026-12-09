@@ -22,6 +22,7 @@
 #include "prompts.h"
 #include "transform.h"
 #include "versions.h"
+#include "ai_workflow.h"
 #ifdef OFFCUT_HAS_DEPTH
 #include "depth.h"
 #endif
@@ -748,7 +749,7 @@ void test_layer_editor(const std::filesystem::path& folder)
     {
         project p;
         auto g = guidance_for(p, {});
-        require(g.text.starts_with("Set your box") && g.action == guidance_action::add_images, "Empty project guidance wrong");
+        require(g.text.starts_with("Set your frame") && g.action == guidance_action::add_images, "Empty project guidance wrong");
         p.layers = {{"a", padded_subject()}};
         p.layers[0].visible = false;
         require(guidance_for(p, {}).level == guidance_level::problem, "All-hidden images not flagged");
@@ -1654,6 +1655,19 @@ int main(int argc, char** argv)
             require(map.indices[size_t(10) * w + 60] == 0 && map.indices[size_t(60) * w + 60] == 1 && map.indices[size_t(110) * w + 60] == 2,
                     "Depth split doesn't put the nearest band in front");
             require(!depth_split_available(), "A depth estimator is installed before the app asks for one");
+            {
+                // Describe: the words, the layers near to far and their colours, then the output spec.
+                project d;
+                d.options.layers = 5;
+                auto u = prepare_describe(d, "a lighthouse on a rocky shore at dusk");
+                u.endpoint.model = "gpt-image-2.6-flare";
+                const auto a = assemble_prompt(prompts(), d.options, u.words);
+                require(a.text.contains("a lighthouse on a rocky shore at dusk") && a.text.contains("the main subject") &&
+                            a.text.contains("the sky or background") && a.text.contains(palette_text(default_palette(5))),
+                        ("Describe prompt incomplete: " + a.text).c_str());
+                require(describe_planes(5).size() == 5 && describe_planes(2).size() == 2, "Describe planes don't match the layer count");
+                rejects([&] { prepare_describe(d, "  \n"); }, "Empty description accepted");
+            }
 #ifdef OFFCUT_HAS_DEPTH
             // The real model, beside the test executable: it loads, runs, and how long it takes.
             if (install_depth_estimator())

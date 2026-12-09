@@ -212,7 +212,7 @@ void editor_window::build()
                 L::stack{
                     {"move", L::hbox{L::check{"Snap to opening", true}.bind(snap_).tooltip("Edges snap to the opening within 3 mm. Hold Alt to place freely.")}},
                     {"crop", L::hbox{L::label{"Drag an edge to trim the image. Enter applies; Esc cancels."}}},
-                    {"box", L::hbox{L::label{"Your box to scale. Set its size, border and spacer in the panel."}}},
+                    {"box", L::hbox{L::label{"Your frame to scale: the card inside it, and the edge it keeps all round."}}},
                     {"layers", L::hbox{L::label{"Your picture split into layers of card. Click a layer on the right to light it up here."}}},
                     {"templates", L::hbox{L::label{"What you'll print or cut, sheet by sheet."}}},
                     {"sheets", L::hbox{L::label{"Select a sheet to highlight it in the stack. Floating pieces show in red."}}},
@@ -245,7 +245,12 @@ void editor_window::build()
                 L::canvas{}
                     .bind(canvas_)
                     .stretch()
-                    .on_paint([this](painter& painter, size_f size) { paint(painter, size); })
+                    .on_paint(
+                        [this](painter& painter, size_f size)
+                        {
+                            paint(painter, size);
+                            paint_options(painter, size);  // ① Describe's drawings, to pick one
+                        })
                     .on_scroll(
                         [this](const scroll_event& e)
                         {
@@ -253,38 +258,32 @@ void editor_window::build()
                             return true;
                         })
                     .on_key([this](const key_event& e) { return key(e); })
-                    .on_pointer([this](const pointer_event& e) { return pointer(e); }),
+                    .on_pointer([this](const pointer_event& e) { return options_pointer(e) || pointer(e); }),
                 // Right panel: the open stage's page (docs/ui-rework.md).
                 L::vbox{
                     L::label{"BOX"}.bind(panel_title_),
                     L::stack{
                         {"box",
                          L::scroll{L::vbox{
+                             L::label{"YOUR PICTURE FRAME"},
+                             L::label{"Measure inside the frame, where the card sits, and how wide an edge the card keeps all round: the part "
+                                      "under the frame's lip, plus any margin you want to show."}
+                                 .wrap(),
                              L::form{
-                                 {"Name", L::entry{}
-                                                      .placeholder("Untitled")
-                                                      .bind(name_)
-                                                      .on_changed(
-                                                          [this](const std::string& s)
-                                                          {
-                                                              auto p = current();
-                                                              if (!p || syncing_ || p->name == s)
-                                                                  return;
-                                                              p->name = s;
-                                                              edited("Rename project", "name", false);
-                                                          })},
-                                 {"Frame size",
+                                 // The physical frame first: the card is cut to fit inside it.
+                                 {"Frame",
                                           L::hbox{
                                               L::drop_down{preset_names(), 9}.bind(size_).on_changed([this](int i) { choose_size(i); }).stretch(),
                                               L::tool_button{orientation_icon(false), "Portrait"}.toggle(true).bind(portrait_).on_toggled([this](bool) { orient(false); }),
                                               L::tool_button{orientation_icon(true), "Landscape"}.toggle(false).bind(landscape_).on_toggled([this](bool) { orient(true); }),
                                           }},
-                                         {"Width (mm)", L::spin{30, 1000, 200, 1, 1}.bind(width_).on_changed(resized)},
-                                         {"Height (mm)", L::spin{30, 1000, 200, 1, 1}.bind(height_).on_changed(resized)},
+                                         {"Inside width (mm)", L::spin{30, 1000, 200, 1, 1}.bind(width_).on_changed(resized).tooltip("The width the card is cut to: inside the frame's rebate")},
+                                         {"Inside height (mm)", L::spin{30, 1000, 200, 1, 1}.bind(height_).on_changed(resized).tooltip("The height the card is cut to: inside the frame's rebate")},
                              }
                                  .align_group("inspector"),
-                             L::check{"Same border on all sides", true}.bind(same_border_).on_toggled([this](bool same) { border_mode(same); }),
-                                     L::form{{"Border (mm)", L::spin{2, 100, 10, .5, 1}.bind(border_).on_changed(changed)}}.align_group("inspector").handle(uniform_width_),
+                             L::check{"Same edge on all sides", true}.bind(same_border_).on_toggled([this](bool same) { border_mode(same); }),
+                                     L::form{{"Edge (mm)", L::spin{2, 100, 10, .5, 1}.bind(border_).on_changed(changed).tooltip(
+                                                               "Card kept all round on every sheet: what the frame's lip covers, plus any margin. It holds the pieces in place.")}}.align_group("inspector").handle(uniform_width_),
                                      L::form{
                                          {"Top (mm)", L::spin{2, 100, 10, .5, 1}.bind(top_).on_changed(changed)},
                                          {"Bottom (mm)", L::spin{2, 100, 10, .5, 1}.bind(bottom_).on_changed(changed)},
@@ -297,9 +296,50 @@ void editor_window::build()
                              L::form{{"Spacer gap (mm)", L::spin{0, 50, 5, .5, 1}.bind(gap_).on_changed(changed).tooltip(
                                                              "Foam spacer thickness; sets hidden overlap for a 45° view")}}
                                  .align_group("inspector"),
+                             // Then the picture: described in words, drawn straight as
+                             // layers, or pictures of your own (docs/ui-rework.md, ①).
+                             L::group{"What should the box show?",
+                                      L::vbox{
+                                          L::text_view{}.wrap(true).height(4_lines).bind(describe_text_).on_changed([this] { sync_next(); }),
+                                          L::form{{"Layers", L::spin{2, 12, 7}
+                                                                 .bind(describe_layers_)
+                                                                 .on_changed(
+                                                                     [this](double v)
+                                                                     {
+                                                                         auto p = current();
+                                                                         if (!p || syncing_ || p->busy)
+                                                                             return;
+                                                                         p->options.layers = int(std::lround(v));
+                                                                         edited("Change shadowbox settings", "options");
+                                                                     })
+                                                                 .tooltip("Sheets of card, front to back, including the backing")}}
+                                              .align_group("inspector"),
+                                          L::hbox{
+                                              L::button{"Draw 4 options"}
+                                                  .icon(ai_icon())
+                                                  .tooltip("AI draws your description as a layered paper scene, four ways; you pick one")
+                                                  .on_click([this] { describe_scene(); })
+                                                  .bind(describe_go_),
+                                              L::spacer{},
+                                          },
+                                          L::label{"Or use pictures of your own: drop them on the box, or"}.wrap(),
+                                          L::hbox{L::button{"Add pictures…"}.on_click([this] { choose_images(false); }), L::spacer{}},
+                                      }},
                              L::group{"More",
                                       L::vbox{
                                           L::form{
+                                              {"Name", L::entry{}
+                                                           .placeholder("Untitled")
+                                                           .bind(name_)
+                                                           .on_changed(
+                                                               [this](const std::string& s)
+                                                               {
+                                                                   auto p = current();
+                                                                   if (!p || syncing_ || p->name == s)
+                                                                       return;
+                                                                   p->name = s;
+                                                                   edited("Rename project", "name", false);
+                                                               })},
                                               {"Min. width (mm)", L::spin{.5, 10, 2, .5, 1}.bind(bridge_).on_changed(changed).tooltip(
                                                                       "How far a picture rests into the border, and the narrowest feature requested from AI")},
                                               {"Smoothing", L::spin{0, 6, 2}.bind(smooth_).on_changed(changed)},
@@ -1015,6 +1055,8 @@ void editor_window::refresh()
         layer_slider_->set_value(p->options.layers);
     sync(smooth_, p->options.smoothing);
     sync(gap_, p->options.layer_gap_mm);
+    sync(describe_layers_, p->options.layers);
+    describe_go_->set_enabled(idle);
     connect_->set_checked(p->options.connect);
     if (style_->text() != p->ai_style)
         style_->set_text(p->ai_style);
@@ -1577,7 +1619,13 @@ void editor_window::sync_next()
         switch (p->step)
         {
             case work_step::box:
-                text = images ? "Next: Picture ▸" : "Next: add a picture ▸";
+                if (!images && describe_text_ && describe_text_->text().find_first_not_of(" \t\r\n") != std::string::npos)
+                {
+                    text = "Draw 4 options ▸";
+                    next_do_ = [this] { describe_scene(); };
+                    break;
+                }
+                text = images ? "Next: Picture ▸" : "Next: add pictures ▸";
                 next_do_ = [this]
                 {
                     if (auto q = current(); q && q->layers.empty())
