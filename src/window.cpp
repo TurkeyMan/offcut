@@ -101,9 +101,9 @@ void show_project_setup(rap::ui& ui, rap::window* parent, transform_options opti
                                    .bind(state->landscape)
                                    .on_toggled([orient](bool) { orient(true); }),
                            }},
-                          {"Width (mm)", L::spin{30, 1000, options.width_mm, 1, 1}.bind(state->width).on_changed(custom)},
-                          {"Height (mm)", L::spin{30, 1000, options.height_mm, 1, 1}.bind(state->height).on_changed(custom)},
-                          {"Border (mm)", L::spin{2, 100, options.border_mm, .5, 1}.bind(state->border)},
+                          {"Frame width (mm)", L::spin{30, 1000, options.width_mm, 1, 1}.bind(state->width).on_changed(custom)},
+                          {"Frame height (mm)", L::spin{30, 1000, options.height_mm, 1, 1}.bind(state->height).on_changed(custom)},
+                          {"Margin (mm)", L::spin{2, 100, options.border_mm, .5, 1}.bind(state->border)},
                       },
                       L::label{options.placement == placement_mode::touch_edges
                                    ? "Images start touching the bottom of the opening. Move, scale, rotate and crop each one on the canvas."
@@ -212,7 +212,7 @@ void editor_window::build()
                 L::stack{
                     {"move", L::hbox{L::check{"Snap to opening", true}.bind(snap_).tooltip("Edges snap to the opening within 3 mm. Hold Alt to place freely.")}},
                     {"crop", L::hbox{L::label{"Drag an edge to trim the image. Enter applies; Esc cancels."}}},
-                    {"box", L::hbox{L::label{"Your frame to scale: the card inside it, and the edge it keeps all round."}}},
+                    {"box", L::hbox{L::label{"Your frame to scale: the card that fits inside it, and its margin all round."}}},
                     {"layers", L::hbox{L::label{"Your picture split into layers of card. Click a layer on the right to light it up here."}}},
                     {"templates", L::hbox{L::label{"What you'll print or cut, sheet by sheet."}}},
                     {"sheets", L::hbox{L::label{"Select a sheet to highlight it in the stack. Floating pieces show in red."}}},
@@ -266,8 +266,8 @@ void editor_window::build()
                         {"box",
                          L::scroll{L::vbox{
                              L::label{"YOUR PICTURE FRAME"},
-                             L::label{"Measure inside the frame, where the card sits, and how wide an edge the card keeps all round: the part "
-                                      "under the frame's lip, plus any margin you want to show."}
+                             L::label{"The frame width and height are what fits inside your frame, where the card sits. The margin is the "
+                                      "card kept all round: the part under the frame's lip, plus any border you want to show."}
                                  .wrap(),
                              L::form{
                                  // The physical frame first: the card is cut to fit inside it.
@@ -277,18 +277,18 @@ void editor_window::build()
                                               L::tool_button{orientation_icon(false), "Portrait"}.toggle(true).bind(portrait_).on_toggled([this](bool) { orient(false); }),
                                               L::tool_button{orientation_icon(true), "Landscape"}.toggle(false).bind(landscape_).on_toggled([this](bool) { orient(true); }),
                                           }},
-                                         {"Inside width (mm)", L::spin{30, 1000, 200, 1, 1}.bind(width_).on_changed(resized).tooltip("The width the card is cut to: inside the frame's rebate")},
-                                         {"Inside height (mm)", L::spin{30, 1000, 200, 1, 1}.bind(height_).on_changed(resized).tooltip("The height the card is cut to: inside the frame's rebate")},
+                                         {"Frame width (mm)", L::spin{30, 1000, 200, 1, 1}.bind(width_).on_changed(resized).tooltip("What fits inside your frame: the width every sheet is cut to")},
+                                         {"Frame height (mm)", L::spin{30, 1000, 200, 1, 1}.bind(height_).on_changed(resized).tooltip("What fits inside your frame: the height every sheet is cut to")},
                              }
                                  .align_group("inspector"),
-                             L::check{"Same edge on all sides", true}.bind(same_border_).on_toggled([this](bool same) { border_mode(same); }),
-                                     L::form{{"Edge (mm)", L::spin{2, 100, 10, .5, 1}.bind(border_).on_changed(changed).tooltip(
-                                                               "Card kept all round on every sheet: what the frame's lip covers, plus any margin. It holds the pieces in place.")}}.align_group("inspector").handle(uniform_width_),
+                             L::check{"Same margin on all sides", true}.bind(same_border_).on_toggled([this](bool same) { border_mode(same); }),
+                                     L::form{{"Margin (mm)", L::spin{2, 100, 10, .5, 1}.bind(border_).on_changed(changed).tooltip(
+                                                               "Card kept all round on every sheet: what the frame's lip covers, plus any border you want to show. It holds the pieces in place.")}}.align_group("inspector").handle(uniform_width_),
                                      L::form{
-                                         {"Top (mm)", L::spin{2, 100, 10, .5, 1}.bind(top_).on_changed(changed)},
-                                         {"Bottom (mm)", L::spin{2, 100, 10, .5, 1}.bind(bottom_).on_changed(changed)},
-                                         {"Left (mm)", L::spin{2, 100, 10, .5, 1}.bind(left_).on_changed(changed)},
-                                         {"Right (mm)", L::spin{2, 100, 10, .5, 1}.bind(right_).on_changed(changed)},
+                                         {"Top margin (mm)", L::spin{2, 100, 10, .5, 1}.bind(top_).on_changed(changed)},
+                                         {"Bottom margin (mm)", L::spin{2, 100, 10, .5, 1}.bind(bottom_).on_changed(changed)},
+                                         {"Left margin (mm)", L::spin{2, 100, 10, .5, 1}.bind(left_).on_changed(changed)},
+                                         {"Right margin (mm)", L::spin{2, 100, 10, .5, 1}.bind(right_).on_changed(changed)},
                                      }
                                          .align_group("inspector")
                                          .handle(side_widths_)
@@ -691,7 +691,7 @@ void editor_window::build()
                                  .tabs(L::document_tabs{}
                                            .bind(tab_bar_)
                                            .group("offcut.projects")
-                                           .on_new([this] { insert({app_.next_id(), std::make_shared<project>()}); })
+                                           .on_new([this] { insert({app_.next_id(), blank_project()}); })
                                            .on_select(
                                                [this](const std::string& id)
                                                {
@@ -1303,7 +1303,7 @@ void editor_window::border_mode(bool same)
     else
         o.border_top_mm = o.border_bottom_mm = o.border_left_mm = o.border_right_mm = o.border_mm;
     o.uniform_border = same;
-    edited(same ? "Same border on all sides" : "Separate borders");
+    edited(same ? "Same margin on all sides" : "Separate margins");
 }
 void editor_window::select_layer(int index)
 {

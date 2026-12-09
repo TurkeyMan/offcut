@@ -1656,6 +1656,33 @@ int main(int argc, char** argv)
                     "Depth split doesn't put the nearest band in front");
             require(!depth_split_available(), "A depth estimator is installed before the app asks for one");
             {
+                // An AI drawing's palette is its depth order, front to back,
+                // even where its colours don't run dark to light: here the
+                // purple (darker) is behind the orange.
+                transform_options o;
+                o.layers = 3;
+                o.connect = false;
+                const std::vector<std::array<uint8_t, 3>> palette{{30, 77, 43}, {200, 116, 42}, {107, 79, 138}};
+                const auto g = dimensions(o);
+                raster drawing{g.w, g.h, std::vector<uint8_t>(size_t(g.w) * g.h * 4, 255)};
+                for (int y = 0; y < g.h; ++y)
+                    for (int x = 0; x < g.w; ++x)
+                    {
+                        const auto& c = border(x, y, g) ? palette[0] : x < g.w / 2 ? palette[1] : palette[2];
+                        std::copy(c.begin(), c.end(), drawing.rgba.begin() + (size_t(y) * g.w + x) * 4);
+                    }
+                const auto made = layers_from_illustration(drawing, o, palette, true);
+                const auto front_sheet = [&](int x, int y)
+                {
+                    for (size_t i = 0; i < made.layers.size(); ++i)
+                        if (made.layers[i].solid[size_t(y) * g.w + x])
+                            return int(i);
+                    return -1;
+                };
+                require(front_sheet(g.w / 4, g.h / 2) == 1 && front_sheet(g.w * 3 / 4, g.h / 2) == 2,
+                        "An AI drawing's layers follow brightness instead of its palette");
+            }
+            {
                 // Describe: the words, the layers near to far and their colours, then the output spec.
                 project d;
                 d.options.layers = 5;

@@ -94,6 +94,12 @@ void set_frame_size(transform_options& o, int preset, bool landscape)
     if (preset != 9 && landscape)
         std::swap(o.width_mm, o.height_mm);
 }
+std::shared_ptr<project> blank_project()
+{
+    auto p = std::make_shared<project>();
+    set_frame_size(p->options, 2, true);
+    return p;
+}
 void validate(const transform_options& o)
 {
     const auto b = borders(o);

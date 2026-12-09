@@ -1205,7 +1205,11 @@ std::vector<uint8_t> separate_tones(const raster& image, int count, const std::v
     std::vector<int> order(count), rank(count);
     std::iota(order.begin(), order.end(), 0);
     const auto brightness = [&](int i) { return populations[i] ? luminance_sum[i] / populations[i] : centres[i].y; };
-    std::stable_sort(order.begin(), order.end(), [&](int a, int b) { return brightness(a) < brightness(b); });
+    // A supplied palette is listed front to back, and that is the order: its
+    // colours are chosen to look right, not to run dark to light. Only tones
+    // Offcut found itself are ordered by brightness.
+    if (palette.empty())
+        std::stable_sort(order.begin(), order.end(), [&](int a, int b) { return brightness(a) < brightness(b); });
     for (int i = 0; i < count; ++i)
         rank[order[i]] = i;
     for (auto& value : indices)

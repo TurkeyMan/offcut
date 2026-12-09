@@ -132,9 +132,11 @@ prepared_ai_upload prepare_refinement(const project& p, uint32_t item, uint32_t 
     out.words.style = p.ai_style;
     out.words.notes = l.notes;
     out.words.instructions = instructions;
-    const auto add_original = [&]
+    // The original as a second reference, unless it is the picture being
+    // sent already (a described scene's first drawing is its original).
+    const auto add_original = [&](const raster& sent)
     {
-        if (l.image.valid())
+        if (l.image.valid() && !(l.image.width == sent.width && l.image.height == sent.height && l.image.rgba == sent.rgba))
             out.images.push_back({"original.png", upload_png(l.image)});
     };
     if (task == ai_task::try_again)
@@ -156,7 +158,7 @@ prepared_ai_upload prepare_refinement(const project& p, uint32_t item, uint32_t 
         const auto& input = version_pixels(l, v->parent);
         out.images.push_back({v->parent ? std::format("version-{}.png", v->parent) : std::string("composition.png"), upload_png(input)});
         if (v->parent)
-            add_original();
+            add_original(input);
         out.width = input.width;
         out.height = input.height;
     }
@@ -171,7 +173,7 @@ prepared_ai_upload prepare_refinement(const project& p, uint32_t item, uint32_t 
         const auto& input = version_pixels(l, version);
         out.images.push_back({version ? std::format("version-{}.png", version) : std::string("original.png"), upload_png(input)});
         if (version)
-            add_original();
+            add_original(input);
         out.width = input.width;
         out.height = input.height;
         out.words.done = joined(thread_requests(l, version));

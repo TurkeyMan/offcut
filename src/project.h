@@ -235,6 +235,8 @@ struct project
 std::string utf8(const std::filesystem::path&);
 std::filesystem::path from_utf8(const std::string&);
 void validate(const transform_options&);
+// A new, empty project as the app starts one: an 8 × 10" frame, landscape.
+std::shared_ptr<project> blank_project();
 void save_project(const project&, const std::filesystem::path&);
 project load_project(const std::filesystem::path&);
 // A job's result takes the stage, view and selection the user chose while it ran.

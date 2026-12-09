@@ -22,7 +22,7 @@ public:
     explicit application(rap::ui&);
     ~application();
     rap::ui& ui;
-    editor_window& open(std::shared_ptr<project> = std::make_shared<project>(), bool show = true, std::string id = {});
+    editor_window& open(std::shared_ptr<project> = blank_project(), bool show = true, std::string id = {});
     void close(editor_window&);
     editor_window* find(rap::window*);
     rap::window* detach(editor_window&, const std::string&);

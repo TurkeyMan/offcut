@@ -617,7 +617,7 @@ bool editor_window::key(const key_event& e)
                 close_tab(selected_);
                 break;
             case 't':
-                insert({app_.next_id(), std::make_shared<project>()});
+                insert({app_.next_id(), blank_project()});
                 break;
             case 'i':
                 choose_images(false);
