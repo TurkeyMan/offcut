@@ -75,7 +75,8 @@ void editor_window::update_preview()
     try
     {
         raster image;
-        if (p->view == view_mode::original && !p->layers.empty())
+        // Box shows the empty box too, to scale.
+        if (p->view == view_mode::original && (!p->layers.empty() || p->step == work_step::box))
         {
             // While cropping, the whole image shows; what's trimmed is shaded.
             if (cropping_ && p->selected_layer >= 0 && p->selected_layer < int(p->layers.size()))
@@ -123,7 +124,7 @@ void editor_window::paint(painter& painter, size_f size)
         const bool empty = !p || (p->layers.empty() && p->cuts.empty());
         centred(empty ? "Drop a picture here" : "No sheets yet", size.h * .43f, heading);
         centred(empty ? "Or choose Add images (Ctrl+I), or Open project (Ctrl+O). Offcut makes it into stacked card sheets."
-                      : "Auto (Ctrl+G) makes the sheets from your arranged images.",
+                      : "Next (in the bar below) makes them from your picture.",
                 size.h * .43f + 48, body);
         return;
     }
@@ -131,18 +132,25 @@ void editor_window::paint(painter& painter, size_f size)
     painter.rect({dst.x + 7, dst.y + 9, dst.w, dst.h}, 0, color{0, 0, 0, 90}, std::nullopt);
     painter.image(*preview_, {0, 0, float(preview_->width()), float(preview_->height())}, dst,
                   p->zoom * dst.w / std::max(1.f, float(preview_->width())) > 2.5f ? filter::nearest : filter::linear);
-    if (p->step == work_step::colours && p->view == view_mode::original)
+    if (p->step == work_step::box && p->layers.empty())
+    {
+        const text_style ink{.fg = color{90, 86, 76}, .bold = true, .size = 20};
+        const text_style hint{.fg = color{120, 116, 104}};
+        centred("Drop a picture here", dst.y + dst.h * .45f, ink);
+        centred("once the box is the size you want", dst.y + dst.h * .45f + 36, hint);
+    }
+    if (p->step == work_step::layers && p->view == view_mode::original)
     {
         painter.rect(dst, 0, color{36, 41, 44, 120}, std::nullopt);
-        centred("Not reduced yet", dst.y + dst.h * .45f, heading);
-        centred("Auto (Ctrl+G) reduces the composition to sheet colours.", dst.y + dst.h * .45f + 44, body);
+        centred("No layers yet", dst.y + dst.h * .45f, heading);
+        centred("Make layers (in the bar below) imagines your picture as layers.", dst.y + dst.h * .45f + 44, body);
     }
     if (p->step == work_step::sheets && p->stale && !p->busy)
     {
         // What's shown is the sheets as they were: say so over them.
         painter.rect(dst, 0, color{36, 41, 44, 110}, std::nullopt);
         const text_style warn{.fg = color{240, 196, 120}, .bold = true};
-        const auto s = std::string("Out of date: made before your last change. Make sheets (in the bar below) brings them up to date.");
+        const auto s = std::string("Out of date: made before your last change. Make layers (in the bar below) brings them up to date.");
         const auto m = painter.measure(s, warn);
         painter.rect({0, 0, size.w, m.h + 16}, 0, color{60, 50, 32, 230}, std::nullopt);
         painter.text({std::max(12.f, (size.w - m.w) / 2), 8}, s, warn);
@@ -155,7 +163,7 @@ void editor_window::paint(painter& painter, size_f size)
         const auto a = screen_from_frame({open.left, open.top}), b = screen_from_frame({open.right, open.bottom});
         painter.rect({a.x, a.y, b.x - a.x, b.y - a.y}, 0, std::nullopt, color{120, 110, 90, 160});
     }
-    if (p->step != work_step::arrange)
+    if (p->step != work_step::picture)
         return;
     // Snap guides while dragging.
     const auto open = opening_mm(p->options);
@@ -221,27 +229,29 @@ void editor_window::paint_stages(painter& p, size_f size)
 {
     stage_rects_.clear();
     auto doc = current();
-    const char* names[] = {"1  Arrange", "2  Colours", "3  Sheets"};
-    const float w = (size.w - 2) / 3, h = size.h - 4;
-    // State marks: done ✓, needs attention •.
-    std::string marks[3];
+    const char* names[work_steps] = {"1  Box", "2  Picture", "3  Layers", "4  Sheets", "5  Templates"};
+    const float w = (size.w - 2) / work_steps, h = size.h - 4;
+    // State marks: done ✓, needs attention • (out of date, or a problem).
+    std::string marks[work_steps];
     if (doc)
     {
-        if (!doc->layers.empty())
+        if (!doc->layers.empty() || !doc->cuts.empty() || doc->step != work_step::box)
             marks[0] = "✓";
+        if (!doc->layers.empty())
+            marks[1] = "✓";
         if (!doc->cuts.empty())
         {
-            marks[1] = doc->stale ? "•" : "✓";
+            marks[2] = doc->stale ? "•" : "✓";
             bool problem = doc->stale;
             for (size_t i = 0; i < floating_.size(); ++i)
                 problem = problem || floating_[i] != 0;
             for (size_t i = 0; i + 1 < doc->cuts.size(); ++i)
                 problem = problem || frame_only(doc->cuts[i], doc->options);
-            marks[2] = problem ? "•" : "✓";
+            marks[3] = problem ? "•" : "✓";
         }
     }
     p.rect({1, 2, size.w - 2, h}, 5, rap::paint{theme_color::base}, rap::paint{theme_color::border});
-    for (int i = 0; i < 3; ++i)
+    for (int i = 0; i < work_steps; ++i)
     {
         const rect_f r{1 + w * i, 2, w, h};
         stage_rects_.push_back(r);
@@ -312,7 +322,7 @@ bool editor_window::pointer(const pointer_event& e)
     auto p = current();
     if (!p)
         return false;
-    const bool editing = p->step == work_step::arrange && p->view == view_mode::original && !p->busy;
+    const bool editing = p->step == work_step::picture && p->view == view_mode::original && !p->busy;
     const auto pt = frame_from_screen(e.pos);
     auto t = selected_transform();
     // Which handle of the selection, if any, is under a screen point.
@@ -628,18 +638,16 @@ bool editor_window::key(const key_event& e)
                 redo();
                 break;
             case '1':
-                set_stage(work_step::arrange);
-                break;
             case '2':
-                set_stage(work_step::colours);
-                break;
             case '3':
-                set_stage(work_step::sheets);
+            case '4':
+            case '5':
+                set_stage(work_step(e.codepoint - '1'));
                 break;
             case ']':
             case '[':
-                if (p && p->step == work_step::sheets)  // the image list isn't shown here
-                    flash("Reorder images in Arrange (Ctrl+1).");
+                if (p && p->step != work_step::picture)  // the image list is Picture's
+                    flash("Reorder images in Picture (Ctrl+2).");
                 else
                     move_layer(e.codepoint == ']' ? 1 : -1);
                 break;
@@ -663,7 +671,7 @@ bool editor_window::key(const key_event& e)
     }
     if (!p || (e.modifiers & mod_alt))
         return false;
-    const bool arrange = p->step == work_step::arrange;
+    const bool arrange = p->step == work_step::picture;
     const bool canvas = canvas_->has_focus();
     switch (e.key)
     {

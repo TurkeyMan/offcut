@@ -292,7 +292,7 @@ int apply_ai_result(project& p, const prepared_ai_upload& u, const ai_result& r)
     added->score = found.score(p.options);
     added->measurements = measurements_json(found, p.options);
     p.selected_layer = index;
-    p.step = work_step::colours;
+    p.step = work_step::layers;
     p.view = view_mode::assembled;
     p.activity = std::format("AI result {}: {}.", id, found.count() ? std::format("{} {} to review", found.count(), found.count() == 1 ? "issue" : "issues")
                                                                        : std::string("no issues found"));

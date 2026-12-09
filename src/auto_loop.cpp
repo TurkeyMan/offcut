@@ -354,7 +354,7 @@ void present(project& p, auto_run& run)
     set_current_version(l, best);
     rebuild_sheets(p);
     p.selected_layer = p.find_layer(run.item);
-    p.step = work_step::colours;
+    p.step = work_step::layers;
     p.view = view_mode::assembled;
 }
 }  // namespace

@@ -89,9 +89,9 @@ rap::subscription smoke_test(application& app, const std::filesystem::path& imag
                                 {
                                     // The editor: drag the image on the canvas, undo it, and
                                     // tick a sheet without losing the selected one.
-                                    original.set_stage(work_step::arrange);
+                                    original.set_stage(work_step::picture);
                                     original.select_layer(0);
-                                    require(p->selected_layer == 0 && p->step == work_step::arrange && p->view == view_mode::original,
+                                    require(p->selected_layer == 0 && p->step == work_step::picture && p->view == view_mode::original,
                                             "Selecting an image did not show Arrange");
                                     const auto before = p->layers[0].transform;
                                     const auto from = original.screen_from_frame({before.x_mm, before.y_mm});

@@ -519,6 +519,8 @@ project load_project(const std::filesystem::path& path)
         p.view = view_mode::assembled;
         p.step = work_step::sheets;
     }
+    else if (!p.layers.empty())
+        p.step = work_step::picture;
     return p;
 }
 // Where the user went while a job ran (stage, view, selection) wins over

@@ -11,9 +11,9 @@
 namespace offcut
 {
 class history;
-// The editor shell (docs/ux-design.md sections 3–5): main toolbar with the
-// stage switch, a tool row, the canvas, the right panel (list over
-// Properties) and the guidance bar.
+// The editor shell (docs/ui-rework.md): the toolbar with the five-stage
+// strip, a tool row, the canvas, the open stage's panel, and the bottom bar
+// whose Next does the next stage's default work.
 class editor_window
 {
 public:
@@ -179,6 +179,7 @@ private:
     void sync_lists();
     void sync_tool_row();
     void sync_guidance();
+    void sync_next();  // the bottom bar's Next for the open stage
     // A message in the guidance bar for `seconds`, with an action button when given.
     void flash(std::string message, int seconds = 5, std::string action = {}, std::function<void()> act = {});
     // Canvas geometry: the frame's rectangle on screen.
@@ -246,8 +247,9 @@ private:
     rap::entry* name_ = nullptr;
     rap::text_view *style_ = nullptr, *notes_ = nullptr;
     rap::label *guidance_ = nullptr, *summary_ = nullptr, *zoom_label_ = nullptr, *guidance_dot_ = nullptr;
-    rap::button* guidance_action_ = nullptr;
-    std::function<void()> guidance_do_;
+    rap::button *guidance_action_ = nullptr, *next_ = nullptr;
+    std::function<void()> guidance_do_, next_do_;
+    rap::label *templates_checks_ = nullptr, *templates_cuts_ = nullptr;
     rap::widget *panel_widget_ = nullptr, *save_ = nullptr, *add_ = nullptr, *auto_ = nullptr, *export_ = nullptr, *ai_ = nullptr;
     rap::widget *flatten_ = nullptr, *cancel_ai_ = nullptr, *auto_more_ = nullptr;
     std::filesystem::path last_export_parent_;

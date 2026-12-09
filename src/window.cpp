@@ -139,7 +139,7 @@ void show_project_setup(rap::ui& ui, rap::window* parent, transform_options opti
 }
 const char* stage_name(work_step s)
 {
-    return s == work_step::arrange ? "Arrange" : s == work_step::colours ? "Colours" : "Sheets";
+    return s == work_step::picture ? "Arrange" : s == work_step::layers ? "Colours" : "Sheets";
 }
 }  // namespace
 
@@ -174,7 +174,7 @@ void editor_window::build()
     window_ = app_.ui.create(L::window{
         "Offcut",
         {L::vbox{
-            // Main toolbar: file · history · stage switch · Auto ·· AI, Export, Settings.
+            // Main toolbar: file · history · the five stages ·· Settings.
             L::toolbar{
                 L::tool_button{new_icon(), "New project from images… (Ctrl+N)"}.on_click([this] { choose_images(true); }),
                 L::tool_button{icon::named("document-open-symbolic"), "Open project… (Ctrl+O)"}.on_click([this] { choose_project(); }),
@@ -186,23 +186,12 @@ void editor_window::build()
                 L::canvas{}
                     .focusable(false)
                     .bind(stages_)
-                    .width(330_px)
+                    .width(620_px)
                     .height(30_px)
-                    .tooltip("Stages: Arrange (Ctrl+1), Colours (Ctrl+2), Sheets (Ctrl+3). Any stage opens at any time.")
+                    .tooltip("Stages: Box, Picture, Layers, Sheets, Templates (Ctrl+1 to Ctrl+5). Any stage opens at any time.")
                     .on_paint([this](painter& p, size_f s) { paint_stages(p, s); })
                     .on_pointer([this](const pointer_event& e) { return stage_pointer(e); }),
-                L::separator{},
-                L::tool_button{icon::named("list-add-symbolic"), "Add images… (Ctrl+I)"}.on_click([this] { choose_images(false); }).handle(add_),
-                // Auto is a split button: Auto · ▾ Local only · Plan only… · Options….
-                L::tool_button{generate_icon(), "Auto: make sheets from the composition (Ctrl+G)"}.on_click([this] { auto_button(); }).handle(auto_),
-                L::menu_button{""}.tooltip("Auto: Local only, Plan only, Arrange for me, Options").on_menu([this] { return auto_menu(); }).handle(auto_more_),
                 L::spacer{},
-                L::menu_button{"AI"}
-                    .icon(ai_icon())
-                    .tooltip("AI: Reimagine as shadowbox, and your own AI app's prompt, request and import")
-                    .on_menu([this] { return ai_menu(); })
-                    .handle(ai_),
-                L::tool_button{export_icon(), "Export… (Ctrl+E)"}.on_click([this] { export_dialog(); }).handle(export_),
                 L::tool_button{icon::named("preferences-system-symbolic"), "Settings (Ctrl+,)"}.on_click([this] { show_settings(app_.ui, window_.get()); }),
             },
             // Tool row: the stage's tools, the active tool's options, and up to
@@ -223,7 +212,9 @@ void editor_window::build()
                 L::stack{
                     {"move", L::hbox{L::check{"Snap to opening", true}.bind(snap_).tooltip("Edges snap to the opening within 3 mm. Hold Alt to place freely.")}},
                     {"crop", L::hbox{L::label{"Drag an edge to trim the image. Enter applies; Esc cancels."}}},
-                    {"colours", L::hbox{L::label{"Colour tools come next. For now, Auto reduces the composition to sheets."}}},
+                    {"box", L::hbox{L::label{"Your box to scale. Set its size, border and spacer in the panel."}}},
+                    {"layers", L::hbox{L::label{"Each layer is one sheet of card. Make layers imagines your picture as layers."}}},
+                    {"templates", L::hbox{L::label{"What you'll print or cut, sheet by sheet."}}},
                     {"sheets", L::hbox{L::label{"Select a sheet to highlight it in the stack. Floating pieces show in red."}}},
                 }
                     .bind(tool_options_),
@@ -243,7 +234,7 @@ void editor_window::build()
                     .handle(crop_actions_)
                     .visible(false),
                 L::hbox{
-                    action("Make sheets", "Make the sheets again from the composition, with these settings, on this computer", [this] { generate(); }),
+                    action("Make on this computer", "Make the layers and sheets again from your picture, with these settings, on this computer", [this] { generate(); }),
                 }
                     .handle(sheets_actions_)
                     .visible(false),
@@ -263,13 +254,84 @@ void editor_window::build()
                         })
                     .on_key([this](const key_event& e) { return key(e); })
                     .on_pointer([this](const pointer_event& e) { return pointer(e); }),
-                // Right panel: the list over Properties.
-                L::splitter{
-                    L::vertical,
-                    L::vbox{
-                        L::label{"ARTWORK"}.bind(panel_title_),
-                        L::stack{
-                            {"artwork", L::list{layer_columns(), layer_model_ptr(*layer_rows_)}
+                // Right panel: the open stage's page (docs/ui-rework.md).
+                L::vbox{
+                    L::label{"BOX"}.bind(panel_title_),
+                    L::stack{
+                        {"box",
+                         L::scroll{L::vbox{
+                             L::form{
+                                 {"Name", L::entry{}
+                                                      .placeholder("Untitled")
+                                                      .bind(name_)
+                                                      .on_changed(
+                                                          [this](const std::string& s)
+                                                          {
+                                                              auto p = current();
+                                                              if (!p || syncing_ || p->name == s)
+                                                                  return;
+                                                              p->name = s;
+                                                              edited("Rename project", "name", false);
+                                                          })},
+                                 {"Frame size",
+                                          L::hbox{
+                                              L::drop_down{preset_names(), 9}.bind(size_).on_changed([this](int i) { choose_size(i); }).stretch(),
+                                              L::tool_button{orientation_icon(false), "Portrait"}.toggle(true).bind(portrait_).on_toggled([this](bool) { orient(false); }),
+                                              L::tool_button{orientation_icon(true), "Landscape"}.toggle(false).bind(landscape_).on_toggled([this](bool) { orient(true); }),
+                                          }},
+                                         {"Width (mm)", L::spin{30, 1000, 200, 1, 1}.bind(width_).on_changed(resized)},
+                                         {"Height (mm)", L::spin{30, 1000, 200, 1, 1}.bind(height_).on_changed(resized)},
+                             }
+                                 .align_group("inspector"),
+                             L::check{"Same border on all sides", true}.bind(same_border_).on_toggled([this](bool same) { border_mode(same); }),
+                                     L::form{{"Border (mm)", L::spin{2, 100, 10, .5, 1}.bind(border_).on_changed(changed)}}.align_group("inspector").handle(uniform_width_),
+                                     L::form{
+                                         {"Top (mm)", L::spin{2, 100, 10, .5, 1}.bind(top_).on_changed(changed)},
+                                         {"Bottom (mm)", L::spin{2, 100, 10, .5, 1}.bind(bottom_).on_changed(changed)},
+                                         {"Left (mm)", L::spin{2, 100, 10, .5, 1}.bind(left_).on_changed(changed)},
+                                         {"Right (mm)", L::spin{2, 100, 10, .5, 1}.bind(right_).on_changed(changed)},
+                                     }
+                                         .align_group("inspector")
+                                         .handle(side_widths_)
+                                         .visible(false),
+                             L::form{{"Spacer gap (mm)", L::spin{0, 50, 5, .5, 1}.bind(gap_).on_changed(changed).tooltip(
+                                                             "Foam spacer thickness; sets hidden overlap for a 45° view")}}
+                                 .align_group("inspector"),
+                             L::group{"More",
+                                      L::vbox{
+                                          L::form{
+                                              {"Min. width (mm)", L::spin{.5, 10, 2, .5, 1}.bind(bridge_).on_changed(changed).tooltip(
+                                                                      "How far a picture rests into the border, and the narrowest feature requested from AI")},
+                                              {"Smoothing", L::spin{0, 6, 2}.bind(smooth_).on_changed(changed)},
+                                          }
+                                              .align_group("inspector"),
+                                          L::check{"Remove floating pieces", true}
+                                              .tooltip("Card that doesn't reach the frame can't hold itself up. Off: it stays, marked red in Sheets.")
+                                              .bind(connect_)
+                                              .on_toggled([this](bool) { edit_options(); }),
+                                          L::label{"AI style"},
+                                     L::text_view{}
+                                         .height(3_lines)
+                                         .bind(style_)
+                                         .on_changed(
+                                             [this]
+                                             {
+                                                 auto p = current();
+                                                 if (!p || syncing_ || p->ai_style == style_->text())
+                                                     return;
+                                                 p->ai_style = style_->text();
+                                                 edited("Edit AI style", "ai-style", false);
+                                             }),
+                                     L::label{"Optional, e.g. “bold folk-art shapes”. Sent with every AI request in this project, as a preference that never "
+                                              "overrides the cutting limits."}
+                                         .wrap(),
+                                      }},
+                             L::spacer{},
+                         }
+                                       .margins()}},
+                        {"picture",
+                         L::vbox{
+                             L::list{layer_columns(), layer_model_ptr(*layer_rows_)}
                                             .checkboxes()
                                             .selection(selection_mode::single)
                                             .headers(false)
@@ -314,122 +376,24 @@ void editor_window::build()
                                                     edited("Reorder images");
                                                     return true;
                                                 })
-                                            .stretch()},
-                            {"sheets", L::list{sheet_columns(), sheet_model_ptr(*sheet_rows_)}
-                                           .checkboxes()
-                                           .selection(selection_mode::single)
-                                           .headers(false)
-                                           .row_height(40)
-                                           .soft_selection()
-                                           .bind(sheets_list_)
-                                           .on_selection_changed(
-                                               [this]
-                                               {
-                                                   if (syncing_)
-                                                       return;
-                                                   const auto sel = sheets_list_->selection();
-                                                   select_sheet(sel.empty() ? -1 : int(sel.front()));
-                                               })
-                                           .stretch()},
-                        }
-                            .bind(panel_)
-                            .stretch(),
-                        L::hbox{
-                            L::button{"Add images"}.icon(icon::named("list-add")).icon_only().tooltip("Add images… (Ctrl+I)").on_click([this] { choose_images(false); }),
-                            L::button{"Remove image"}.icon(icon::named("list-remove")).icon_only().tooltip("Remove image (Delete)").on_click([this] { remove_selected(); }),
-                            L::button{"Bring forward"}.icon(icon::named("go-up")).icon_only().tooltip("Bring forward (Ctrl+])").on_click([this] { move_layer(1); }),
-                            L::button{"Send backward"}.icon(icon::named("go-down")).icon_only().tooltip("Send backward (Ctrl+[)").on_click([this] { move_layer(-1); }),
-                            L::spacer{},
-                            L::button{"Flatten"}.tooltip("Merge the visible images into one image").on_click([this] { flatten_sources(); }).handle(flatten_),
-                        }
-                            .handle(panel_widget_),
-                    }
-                        .margins()
-                        .height(14_lines),
-                    L::scroll{
-                        L::vbox{
-                            L::label{"PROPERTIES"}.bind(properties_title_),
-                            L::stack{
-                                {"shadowbox",
-                                 L::vbox{
-                                     L::form{
-                                         {"Name", L::entry{}
-                                                      .placeholder("Untitled")
-                                                      .bind(name_)
-                                                      .on_changed(
-                                                          [this](const std::string& s)
-                                                          {
-                                                              auto p = current();
-                                                              if (!p || syncing_ || p->name == s)
-                                                                  return;
-                                                              p->name = s;
-                                                              edited("Rename project", "name", false);
-                                                          })},
-                                         {"Frame size",
-                                          L::hbox{
-                                              L::drop_down{preset_names(), 9}.bind(size_).on_changed([this](int i) { choose_size(i); }).stretch(),
-                                              L::tool_button{orientation_icon(false), "Portrait"}.toggle(true).bind(portrait_).on_toggled([this](bool) { orient(false); }),
-                                              L::tool_button{orientation_icon(true), "Landscape"}.toggle(false).bind(landscape_).on_toggled([this](bool) { orient(true); }),
-                                          }},
-                                         {"Width (mm)", L::spin{30, 1000, 200, 1, 1}.bind(width_).on_changed(resized)},
-                                         {"Height (mm)", L::spin{30, 1000, 200, 1, 1}.bind(height_).on_changed(resized)},
-                                     }
-                                         .align_group("inspector"),
-                                     L::check{"Same border on all sides", true}.bind(same_border_).on_toggled([this](bool same) { border_mode(same); }),
-                                     L::form{{"Border (mm)", L::spin{2, 100, 10, .5, 1}.bind(border_).on_changed(changed)}}.align_group("inspector").handle(uniform_width_),
-                                     L::form{
-                                         {"Top (mm)", L::spin{2, 100, 10, .5, 1}.bind(top_).on_changed(changed)},
-                                         {"Bottom (mm)", L::spin{2, 100, 10, .5, 1}.bind(bottom_).on_changed(changed)},
-                                         {"Left (mm)", L::spin{2, 100, 10, .5, 1}.bind(left_).on_changed(changed)},
-                                         {"Right (mm)", L::spin{2, 100, 10, .5, 1}.bind(right_).on_changed(changed)},
-                                     }
-                                         .align_group("inspector")
-                                         .handle(side_widths_)
-                                         .visible(false),
-                                     L::form{
-                                         {"Sheets", L::spin{2, 12, 7}.bind(layers_).on_changed(changed).tooltip("Sheets of card, front to back, including the backing")},
-                                         {"Smoothing", L::spin{0, 6, 2}.bind(smooth_).on_changed(changed)},
-                                         {"Spacer gap (mm)", L::spin{0, 50, 5, .5, 1}.bind(gap_).on_changed(changed).tooltip(
-                                                                 "Foam spacer thickness; sets hidden overlap for a 45° view")},
-                                         {"Min. width (mm)", L::spin{.5, 10, 2, .5, 1}.bind(bridge_).on_changed(changed).tooltip(
-                                                                 "How far Touch sinks a subject into the border, and the narrowest feature requested from AI")},
-                                         {"New images", L::drop_down{{"Fit whole image", "Fill opening", "Touch edges"}, 0}
-                                                            .bind(placement_)
-                                                            .on_changed([this](int) { edit_options(); })
-                                                            .tooltip("Where an image starts when it is added; Place in its menu applies it again")},
-                                     }
-                                         .align_group("inspector"),
-                                     L::hbox{
-                                         L::check{"Bottom", true}.bind(edges_[0]).on_toggled([this](bool) { edit_options(); }),
-                                         L::check{"Top", false}.bind(edges_[1]).on_toggled([this](bool) { edit_options(); }),
-                                         L::check{"Left", false}.bind(edges_[2]).on_toggled([this](bool) { edit_options(); }),
-                                         L::check{"Right", false}.bind(edges_[3]).on_toggled([this](bool) { edit_options(); }),
-                                     },
-                                     L::check{"Remove floating pieces", true}
-                                         .tooltip("Card that doesn't reach the frame can't hold itself up. Off: it stays, marked red in Sheets.")
-                                         .bind(connect_)
-                                         .on_toggled([this](bool) { edit_options(); }),
-                                     L::label{"AI style"},
-                                     L::text_view{}
-                                         .height(3_lines)
-                                         .bind(style_)
-                                         .on_changed(
-                                             [this]
-                                             {
-                                                 auto p = current();
-                                                 if (!p || syncing_ || p->ai_style == style_->text())
-                                                     return;
-                                                 p->ai_style = style_->text();
-                                                 edited("Edit AI style", "ai-style", false);
-                                             }),
-                                     L::label{"Optional, e.g. “bold folk-art shapes”. Sent with every AI request in this project, as a preference that never "
-                                              "overrides the cutting limits."}
-                                         .wrap(),
-                                 }},
-                                {"image",
-                                 L::vbox{
-                                     L::form{
-                                         {"Name", L::entry{}.bind(image_name_).on_changed(
+                                 .height(200_px),
+                             L::hbox{
+                                 L::button{"Add images"}.icon(icon::named("list-add")).icon_only().tooltip("Add images… (Ctrl+I)").on_click([this] { choose_images(false); }).handle(add_),
+                                 L::button{"Remove image"}.icon(icon::named("list-remove")).icon_only().tooltip("Remove image (Delete)").on_click([this] { remove_selected(); }),
+                                 L::button{"Bring forward"}.icon(icon::named("go-up")).icon_only().tooltip("Bring forward (Ctrl+])").on_click([this] { move_layer(1); }),
+                                 L::button{"Send backward"}.icon(icon::named("go-down")).icon_only().tooltip("Send backward (Ctrl+[)").on_click([this] { move_layer(-1); }),
+                                 L::spacer{},
+                                 L::button{"Flatten"}.tooltip("Merge the visible images into one image").on_click([this] { flatten_sources(); }).handle(flatten_),
+                             }
+                                 .handle(panel_widget_),
+                             L::scroll{L::vbox{
+                                 L::label{"PICTURE"}.bind(properties_title_),
+                                 L::stack{
+                                     {"none", L::label{"Add a picture (Ctrl+I), or select one above to place it."}.wrap()},
+                                     {"image",
+                                      L::vbox{
+                                          L::form{
+                                              {"Name", L::entry{}.bind(image_name_).on_changed(
                                                       [this](const std::string& s)
                                                       {
                                                           auto p = current();
@@ -439,9 +403,105 @@ void editor_window::build()
                                                           p->layers[p->selected_layer].name = s;
                                                           edited("Rename image", "image-name", false);
                                                       })},
+                                          }
+                                              .align_group("inspector"),
+                                     // Placement and crop; an AI illustration covers the frame and has
+                                     // neither (docs/ux-design.md section 5).
+                                     L::vbox{
+                                     L::form{
+                                         {"X (mm)", image_field(0, -2000, 2000, .5, 1)},
+                                         {"Y (mm)", image_field(1, -2000, 2000, .5, 1)},
+                                         {"W (mm)", image_field(2, 1, 4000, .5, 1)},
+                                         {"H (mm)", image_field(3, 1, 4000, .5, 1)},
+                                         {"Rotation (°)", image_field(4, -180, 180, 1, 1)},
                                      }
                                          .align_group("inspector"),
-                                     L::vbox{
+                                     L::hbox{
+                                         touch_button("Rest on bottom", touch_bottom),
+                                         touch_button("Rest on left", touch_left),
+                                     },
+                                     L::hbox{
+                                         touch_button("Rest on right", touch_right),
+                                         touch_button("Rest on top", touch_top),
+                                     },
+                                     L::hbox{
+                                         action("Fit to frame", "Fit the image inside the opening", fit_action),
+                                         action("Reset", "Place the image afresh, as when it was added", reset_action),
+                                     },
+                                     L::label{"Crop (source pixels)"},
+                                     L::form{
+                                         {"Left", image_field(5, 0, 2048, 1, 0)},
+                                         {"Top", image_field(6, 0, 2048, 1, 0)},
+                                         {"Width", image_field(7, 1, 2048, 1, 0)},
+                                         {"Height", image_field(8, 1, 2048, 1, 0)},
+                                     }
+                                         .align_group("inspector"),
+                                     }
+                                         .handle(placement_box_),
+                                          L::label{}.bind(image_info_).wrap(),
+                                     L::label{"Notes for AI"},
+                                     L::text_view{}
+                                         .height(3_lines)
+                                         .bind(notes_)
+                                         .on_changed(
+                                             [this]
+                                             {
+                                                 auto p = current();
+                                                 if (!p || syncing_ || p->selected_layer < 0 || p->selected_layer >= int(p->layers.size()))
+                                                     return;
+                                                 auto& l = p->layers[p->selected_layer];
+                                                 if (l.notes == notes_->text())
+                                                     return;
+                                                 l.notes = notes_->text();
+                                                 edited("Edit notes for AI", "notes", false);
+                                             }),
+                                     L::label{"About this item, e.g. “Mochi, a tabby; keep the white bib”. Sent with every AI request that sends it."}.wrap(),
+                                      }},
+                                 }
+                                     .homogeneous(false)
+                                     .bind(properties_),
+                                 L::group{"New pictures",
+                                          L::vbox{
+                                              L::form{{"Start", L::drop_down{{"Fit whole image", "Fill opening", "Rest on edges"}, 0}
+                                                                    .bind(placement_)
+                                                                    .on_changed([this](int) { edit_options(); })
+                                                                    .tooltip("Where a picture starts when it is added; Place in its menu applies it again")}}
+                                                  .align_group("inspector"),
+                                              L::hbox{
+                                                  L::check{"Bottom", true}.bind(edges_[0]).on_toggled([this](bool) { edit_options(); }),
+                                                  L::check{"Top", false}.bind(edges_[1]).on_toggled([this](bool) { edit_options(); }),
+                                                  L::check{"Left", false}.bind(edges_[2]).on_toggled([this](bool) { edit_options(); }),
+                                                  L::check{"Right", false}.bind(edges_[3]).on_toggled([this](bool) { edit_options(); }),
+                                              },
+                                          }},
+                                 L::spacer{},
+                             }
+                                           .margins()}
+                                 .stretch(),
+                         }},
+                        {"layers",
+                         L::scroll{L::vbox{
+                             L::form{{"Layers", L::spin{2, 12, 7}.bind(layers_).on_changed(changed).tooltip(
+                                                    "Sheets of card, front to back, including the backing")}}
+                                 .align_group("inspector"),
+                             L::hbox{
+                                 L::button{"Make layers"}
+                                     .icon(generate_icon())
+                                     .tooltip("Imagine the picture as layers: with AI when a provider is set up, else on this computer (Ctrl+G)")
+                                     .on_click([this] { auto_button(); })
+                                     .handle(auto_),
+                                 L::menu_button{""}.tooltip("Local only, Plan only, Arrange for me, Options").on_menu([this] { return auto_menu(); }).handle(auto_more_),
+                                 L::spacer{},
+                                 L::menu_button{"AI"}
+                                     .icon(ai_icon())
+                                     .tooltip("Reimagine as shadowbox, Refine, Fix, and your own AI app's prompt, request and import")
+                                     .on_menu([this] { return ai_menu(); })
+                                     .handle(ai_),
+                             },
+                             L::label{"Each layer is one sheet of card, front to back. Make layers draws the picture as layers with AI, "
+                                      "or reduces it to that many colours on this computer."}
+                                 .wrap(),
+                             L::vbox{
                                          L::hbox{
                                              L::label{"VERSIONS"},
                                              L::spacer{},
@@ -472,72 +532,48 @@ void editor_window::build()
                                      }
                                          .handle(versions_box_)
                                          .visible(false),
-                                     // Placement and crop; an AI illustration covers the frame and has
-                                     // neither (docs/ux-design.md section 5).
-                                     L::vbox{
-                                     L::form{
-                                         {"X (mm)", image_field(0, -2000, 2000, .5, 1)},
-                                         {"Y (mm)", image_field(1, -2000, 2000, .5, 1)},
-                                         {"W (mm)", image_field(2, 1, 4000, .5, 1)},
-                                         {"H (mm)", image_field(3, 1, 4000, .5, 1)},
-                                         {"Rotation (°)", image_field(4, -180, 180, 1, 1)},
-                                     }
-                                         .align_group("inspector"),
-                                     L::hbox{
-                                         touch_button("Touch bottom", touch_bottom),
-                                         touch_button("Touch left", touch_left),
-                                     },
-                                     L::hbox{
-                                         touch_button("Touch right", touch_right),
-                                         touch_button("Touch top", touch_top),
-                                     },
-                                     L::hbox{
-                                         action("Fit to frame", "Fit the image inside the opening", fit_action),
-                                         action("Reset", "Place the image afresh, as when it was added", reset_action),
-                                     },
-                                     L::label{"Crop (source pixels)"},
-                                     L::form{
-                                         {"Left", image_field(5, 0, 2048, 1, 0)},
-                                         {"Top", image_field(6, 0, 2048, 1, 0)},
-                                         {"Width", image_field(7, 1, 2048, 1, 0)},
-                                         {"Height", image_field(8, 1, 2048, 1, 0)},
-                                     }
-                                         .align_group("inspector"),
-                                     }
-                                         .handle(placement_box_),
-                                     L::label{}.bind(image_info_).wrap(),
-                                     L::label{"Notes for AI"},
-                                     L::text_view{}
-                                         .height(3_lines)
-                                         .bind(notes_)
-                                         .on_changed(
-                                             [this]
-                                             {
-                                                 auto p = current();
-                                                 if (!p || syncing_ || p->selected_layer < 0 || p->selected_layer >= int(p->layers.size()))
-                                                     return;
-                                                 auto& l = p->layers[p->selected_layer];
-                                                 if (l.notes == notes_->text())
-                                                     return;
-                                                 l.notes = notes_->text();
-                                                 edited("Edit notes for AI", "notes", false);
-                                             }),
-                                     L::label{"About this item, e.g. “Mochi, a tabby; keep the white bib”. Sent with every AI request that sends it."}.wrap(),
-                                 }},
-                                {"sheet",
-                                 L::vbox{
-                                     L::label{}.bind(sheet_info_).wrap(),
-                                     L::label{"Ticks choose what the Assembled view stacks; every sheet is exported."}.wrap(),
-                                 }},
-                            }
-                                .homogeneous(false)
-                                .bind(properties_),
-                            L::spacer{},
-                        }
-                            .margins()}
-                        .stretch(),  // Properties takes the window's extra height; the list keeps its size
+                             L::spacer{},
+                         }
+                                       .margins()}},
+                        {"sheets",
+                         L::vbox{
+                             L::list{sheet_columns(), sheet_model_ptr(*sheet_rows_)}
+                                           .checkboxes()
+                                           .selection(selection_mode::single)
+                                           .headers(false)
+                                           .row_height(40)
+                                           .soft_selection()
+                                           .bind(sheets_list_)
+                                           .on_selection_changed(
+                                               [this]
+                                               {
+                                                   if (syncing_)
+                                                       return;
+                                                   const auto sel = sheets_list_->selection();
+                                                   select_sheet(sel.empty() ? -1 : int(sel.front()));
+                                               })
+                                 .stretch(),
+                             L::label{}.bind(sheet_info_).wrap(),
+                             L::label{"Ticks choose what the Assembled view stacks; every sheet is exported."}.wrap(),
+                         }},
+                        {"templates",
+                         L::scroll{L::vbox{
+                             L::group{"Checks", L::label{}.bind(templates_checks_).wrap()},
+                             L::group{"Cut list (front first)", L::label{}.bind(templates_cuts_).selectable()},
+                             L::label{"Writes numbered SVG sheets, black-on-white PNG masks, a preview and ASSEMBLY.txt into a new folder. "
+                                      "Printable pages are coming."}
+                                 .wrap(),
+                             L::hbox{L::button{"Export…"}.icon(export_icon()).tooltip("Export (Ctrl+E)").on_click([this] { export_dialog(); }).handle(export_),
+                                     L::spacer{}},
+                             L::spacer{},
+                         }
+                                       .margins()}},
+                    }
+                        .homogeneous(false)
+                        .bind(panel_)
+                        .stretch(),
                 }
-                    .thin()
+                    .margins()
                     .width(46_ch),
             }
                 .thin()
@@ -574,6 +610,14 @@ void editor_window::build()
                 L::label{"Fit"}.bind(zoom_label_).width(6_ch),
                 L::button{"Zoom in"}.icon(icon::named("zoom-in")).icon_only().tooltip("Zoom in (Ctrl+=, wheel)").on_click([this] { zoom(1.25f); }),
                 L::button{"Fit"}.icon(icon::named("zoom-fit-best")).icon_only().tooltip("Fit to window (Ctrl+0)").on_click([this] { fit(); }),
+                L::separator{},
+                // The next step, doing that stage's default work (docs/ui-rework.md).
+                L::button{"Next ▸"}.bind(next_).on_click(
+                    [this]
+                    {
+                        if (next_do_)
+                            next_do_();
+                    }),
             }
                 .margins()},
                 // Review: an AI result waiting for an answer (section 8). The
@@ -834,9 +878,9 @@ void editor_window::set_stage(work_step s)
     p->moved |= p->busy && s != p->step;
     p->step = s;
     // The stage is the view; Sheets keeps whether it showed one or all.
-    if (s == work_step::arrange)
+    if (s == work_step::box || s == work_step::picture)
         p->view = view_mode::original;
-    else if (s == work_step::colours)
+    else if (s == work_step::layers)
         p->view = p->cuts.empty() ? view_mode::original : view_mode::assembled;
     else if (p->view == view_mode::original)
         p->view = view_mode::assembled;
@@ -847,7 +891,7 @@ void editor_window::set_view(view_mode mode)
     auto p = current();
     if (p)
     {
-        if (p->step == work_step::arrange)  // views belong to Colours and Sheets; never a stage switch
+        if (p->step == work_step::box || p->step == work_step::picture)  // views belong to the later stages; never a stage switch
             return;
         p->moved |= p->busy && mode != p->view;
         p->view = mode;
@@ -1018,32 +1062,50 @@ void editor_window::refresh()
 void editor_window::sync_tool_row()
 {
     auto p = current();
-    const auto stage = p ? p->step : work_step::arrange;
-    const bool arrange = stage == work_step::arrange;
-    touch_controls_->set_visible(arrange);
+    const auto stage = p ? p->step : work_step::box;
+    const bool place = stage == work_step::picture;
+    touch_controls_->set_visible(place);
     move_tool_->set_checked(tool_ == tool::move);
     crop_tool_->set_checked(tool_ == tool::crop);
-    tool_options_->show(arrange ? (cropping_ ? "crop" : "move") : stage == work_step::colours ? "colours" : "sheets");
+    static constexpr const char* tool_pages[work_steps] = {"box", "move", "layers", "sheets", "templates"};
+    tool_options_->show(place && cropping_ ? "crop" : tool_pages[int(stage)]);
     const bool image = p && p->selected_layer >= 0 && p->selected_layer < int(p->layers.size());
-    move_actions_->set_visible(arrange && !cropping_);
+    move_actions_->set_visible(place && !cropping_);
     move_actions_->set_enabled(image && !p->busy && placeable(p->selected_layer));
-    crop_actions_->set_visible(arrange && cropping_);
-    sheets_actions_->set_visible(!arrange);
+    crop_actions_->set_visible(place && cropping_);
+    sheets_actions_->set_visible(stage == work_step::layers || stage == work_step::sheets);
     sheets_actions_->set_enabled(p && !p->busy && !p->layers.empty());
-    view_switch_->set_visible(stage == work_step::sheets && p && !p->cuts.empty());
+    view_switch_->set_visible((stage == work_step::sheets || stage == work_step::templates) && p && !p->cuts.empty());
     views_[0]->set_checked(!p || p->view != view_mode::layer);
     views_[1]->set_checked(p && p->view == view_mode::layer);
-    // Properties: the selection's, else the shadowbox's.
-    std::string page = "shadowbox", title = "PROPERTIES — Shadowbox";
-    if (p && stage != work_step::sheets && image)
+    // The open stage's page (docs/ui-rework.md).
+    static constexpr const char* pages[work_steps] = {"box", "picture", "layers", "sheets", "templates"};
+    panel_->show(pages[int(stage)]);
+    std::string title;
+    switch (stage)
     {
-        page = "image";
-        title = "PROPERTIES — " + p->layers[p->selected_layer].name;
+        case work_step::box:
+            title = "BOX";
+            break;
+        case work_step::picture:
+            title = "PICTURE";
+            break;
+        case work_step::layers:
+            title = p && p->stale ? "LAYERS — out of date" : "LAYERS";
+            break;
+        case work_step::sheets:
+            title = p && p->stale ? "SHEETS — out of date" : "SHEETS — front to back";
+            break;
+        case work_step::templates:
+            title = "TEMPLATES";
+            break;
     }
-    else if (p && stage == work_step::sheets && p->selected_cut >= 0 && p->selected_cut < int(p->cuts.size()))
+    panel_title_->set_text(title);
+    // Picture: the selected picture's placement, else a hint.
+    properties_->show(image ? "image" : "none");
+    properties_title_->set_text(image ? "PICTURE — " + p->layers[p->selected_layer].name : std::string("PICTURE"));
+    if (p && stage == work_step::sheets && p->selected_cut >= 0 && p->selected_cut < int(p->cuts.size()))
     {
-        page = "sheet";
-        title = std::format("PROPERTIES — Sheet {}", p->selected_cut + 1);
         const int i = p->selected_cut, n = int(p->cuts.size());
         const size_t floating = size_t(i) < floating_.size() ? floating_[i] : 0;
         sheet_info_->set_text(std::format("{}Sheet {} of {}{}. {}. {}.\nDesign Space size: {:g} × {:g} mm.", p->stale ? "Out of date: made before your last change.\n" : "", i + 1, n,
@@ -1053,11 +1115,36 @@ void editor_window::sync_tool_row()
                                                    : std::string("Every piece reaches the frame"),
                                           p->options.width_mm, p->options.height_mm));
     }
-    properties_->show(page);
-    properties_title_->set_text(title);
-    panel_->show(stage == work_step::sheets ? "sheets" : "artwork");
-    panel_title_->set_text(stage == work_step::sheets ? (p && p->stale ? "SHEETS — out of date" : "SHEETS — front to back") : "ARTWORK — front to back");
-    panel_widget_->set_visible(stage != work_step::sheets);
+    else
+        sheet_info_->set_text("");
+    // Templates: the checks and the cut list, as Export will see them.
+    if (p && stage == work_step::templates)
+    {
+        std::string checks, cuts;
+        if (p->cuts.empty())
+            checks = "No sheets yet: make the layers first.";
+        else
+        {
+            if (p->stale)
+                checks += "• Your picture or box changed after the sheets were made: Export makes them again first.\n";
+            size_t floating = 0;
+            for (size_t i = 0; i < p->cuts.size(); ++i)
+            {
+                const auto& c = p->cuts[i];
+                const size_t pieces = disconnected_components(c);
+                floating += pieces;
+                const bool empty = i + 1 < p->cuts.size() && frame_only(c, p->options);
+                cuts += std::format("{:02}.svg  {}{}{}\n", i + 1, c.name, i == 0 ? " (front)" : i + 1 == p->cuts.size() ? " (backing)" : "",
+                                    empty ? " · frame only" : pieces ? std::format(" · {} floating", pieces) : "");
+            }
+            if (floating)
+                checks += std::format("• {} floating pieces would fall out: they reach no edge of their sheet.\n", floating);
+            if (checks.empty())
+                checks = std::format("✓ No problems found. {} sheets, each {:g} × {:g} mm.", p->cuts.size(), p->options.width_mm, p->options.height_mm);
+        }
+        templates_checks_->set_text(checks);
+        templates_cuts_->set_text(cuts.empty() ? std::string(" ") : cuts);
+    }
 }
 void editor_window::edited(const std::string& label, const std::string& merge, bool design)
 {
@@ -1375,8 +1462,8 @@ void editor_window::begin_crop()
         flash(not_placeable);
         return;
     }
-    if (p->step != work_step::arrange)
-        set_stage(work_step::arrange);
+    if (p->step != work_step::picture)
+        set_stage(work_step::picture);
     cropping_ = true;
     tool_ = tool::crop;
     crop_ = t->crop;
@@ -1466,25 +1553,18 @@ void editor_window::sync_guidance()
     else if (!p->busy)
         switch (g.action)
         {
-            case guidance_action::add_images:
-                action = "Add images…";
-                guidance_do_ = [this] { choose_images(false); };
-                break;
+            case guidance_action::add_images:  // Next does these
             case guidance_action::auto_:
-                action = "Auto";
-                guidance_do_ = [this] { auto_button(); };  // the toolbar's Auto, by the same route
                 break;
             case guidance_action::make_sheets:
-                action = "Make sheets";
+                action = "Make layers again";
                 guidance_do_ = [this] { generate(); };
                 break;
             case guidance_action::show_sheets:
                 action = "Show sheets";
                 guidance_do_ = [this] { set_stage(work_step::sheets); };
                 break;
-            case guidance_action::export_:
-                action = "Export…";
-                guidance_do_ = [this] { export_dialog(); };
+            case guidance_action::export_:  // Next does this
                 break;
             case guidance_action::none:
                 break;
@@ -1496,6 +1576,74 @@ void editor_window::sync_guidance()
     guidance_action_->set_visible(!action.empty());
     if (!action.empty())
         guidance_action_->set_text(action);
+    sync_next();
+}
+// Next: the step after the open stage, doing that stage's default work, so
+// every stage opens already done (docs/ui-rework.md section 1).
+void editor_window::sync_next()
+{
+    auto p = current();
+    std::string text;
+    next_do_ = nullptr;
+    if (p && !p->busy)
+    {
+        const bool images = !p->layers.empty(), sheets = !p->cuts.empty();
+        switch (p->step)
+        {
+            case work_step::box:
+                text = images ? "Next: Picture ▸" : "Next: add a picture ▸";
+                next_do_ = [this]
+                {
+                    if (auto q = current(); q && q->layers.empty())
+                        choose_images(false);
+                    else
+                        set_stage(work_step::picture);
+                };
+                break;
+            case work_step::picture:
+                if (images)
+                {
+                    const bool make = !sheets || p->stale;
+                    text = make ? "Next: Make layers ▸" : "Next: Layers ▸";
+                    next_do_ = [this, make]
+                    {
+                        set_stage(work_step::layers);
+                        if (make)
+                            auto_button();
+                    };
+                }
+                break;
+            case work_step::layers:
+                if (images && (!sheets || p->stale))
+                {
+                    text = "Make layers ▸";
+                    next_do_ = [this] { auto_button(); };
+                }
+                else if (sheets)
+                {
+                    text = "Next: Sheets ▸";
+                    next_do_ = [this] { set_stage(work_step::sheets); };
+                }
+                break;
+            case work_step::sheets:
+                if (sheets)
+                {
+                    text = "Next: Templates ▸";
+                    next_do_ = [this] { set_stage(work_step::templates); };
+                }
+                break;
+            case work_step::templates:
+                if (sheets)
+                {
+                    text = "Export… ▸";
+                    next_do_ = [this] { export_dialog(); };
+                }
+                break;
+        }
+    }
+    next_->set_visible(!text.empty());
+    if (!text.empty())
+        next_->set_text(text);
 }
 void editor_window::choose_images(bool create, bool masks)
 {
@@ -1637,7 +1785,7 @@ void editor_window::import_paths(std::vector<std::string> paths, bool masks, std
                 result.selected_layer = int(result.layers.size()) - 1;
                 result.stale = !result.cuts.empty();
                 result.view = view_mode::original;
-                result.step = work_step::arrange;
+                result.step = work_step::picture;
                 result.activity = images.size() == 1 ? "Image added." : std::format("{} images added.", images.size());
             }
             result.dirty = true;
@@ -1661,7 +1809,9 @@ void editor_window::generate(std::function<void()> then)
             r.stale = false;
             r.dirty = true;
             r.view = view_mode::assembled;
-            r.step = work_step::sheets;
+            // The layers just made are shown in Layers; a later stage stays where it is.
+            if (r.step < work_step::layers)
+                r.step = work_step::layers;
             // A layer left with only its frame has nothing that reached
             // it: the subject floats (an object on a plain background).
             const auto empty = std::count_if(r.cuts.begin(), r.cuts.end() - 1, [&](const cut_layer& c) { return frame_only(c, r.options); });
@@ -1719,7 +1869,7 @@ void editor_window::flatten_sources()
             r.stale = !r.cuts.empty();
             r.dirty = true;
             r.view = view_mode::original;
-            r.step = work_step::arrange;
+            r.step = work_step::picture;
             r.activity = "Flattened the visible images into one.";
         },
         {}, "Flatten images");
@@ -1756,7 +1906,7 @@ void editor_window::export_dialog()
         return;
     if (p->cuts.empty())
     {
-        flash("Nothing to export yet: Auto makes the sheets (Ctrl+G).");
+        flash("Nothing to export yet: make the layers first (Layers, Ctrl+3).");
         return;
     }
     // Preflight and cut list, then the folder.

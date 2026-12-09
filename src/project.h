@@ -175,14 +175,18 @@ enum class view_mode
     assembled,
     layer
 };
-// The stages of the stage switch, in the order the work goes. Each is a
-// view of the same document; nothing is locked.
+// The stages of the stage strip, in the order the work goes
+// (docs/flow.md, docs/ui-rework.md). Each is a view of the same document;
+// nothing is locked.
 enum class work_step
 {
-    arrange,
-    colours,
-    sheets,
+    box,       // the frame: size, borders, card, spacer
+    picture,   // the picture placed in the opening
+    layers,    // the composition imagined as layers (today: reduced to sheet colours)
+    sheets,    // the sheets built from the layers
+    templates  // what's printed or cut
 };
+constexpr int work_steps = 5;
 class history;
 struct project
 {
@@ -206,7 +210,7 @@ struct project
     std::string auto_consent;
     view_mode view = view_mode::original;
     int selected_layer = -1, selected_cut = 0;  // -1: nothing selected
-    work_step step = work_step::arrange;
+    work_step step = work_step::box;  // a new project starts at its box
     float zoom = 1, pan_x = 0, pan_y = 0;
     bool dirty = false, busy = false, stale = false;
     std::string activity;

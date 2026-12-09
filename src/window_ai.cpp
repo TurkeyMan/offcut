@@ -1242,8 +1242,8 @@ void editor_window::show_paused_result()
     const auto it = std::ranges::find(p->layers, st->run->item, &layer::id);
     if (it == p->layers.end())
         return;
-    if (p->step == work_step::sheets)
-        set_stage(work_step::arrange);
+    if (p->step != work_step::layers)  // drafts and their versions are Layers'
+        set_stage(work_step::layers);
     select_layer(int(it - p->layers.begin()));
 }
 double editor_window::auto_elapsed() const

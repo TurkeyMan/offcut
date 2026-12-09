@@ -229,7 +229,9 @@ Each phase leaves a working app.
 
 1. **The shell.** The five-stage strip, a panel per stage, the bottom bar
    with Next, ① Box and ② Picture. The existing pipeline does ③ and ④ in one
-   step behind them for now; ⑤ shows the existing SVG export.
+   step behind them for now; ⑤ shows the existing SVG export. *Done
+   (December 2026): ③ holds the layer count, Make layers, the AI menu and
+   the versions; ⑤ the checks, cut list and Export.*
 2. **Templates.** Printable PDF output with marks and an assembly page.
 3. **The draft.** A draft model (regions and layers), the live layer slider
    with the local split, region editing, the "Can it be built?" checks.

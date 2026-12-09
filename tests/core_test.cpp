@@ -561,14 +561,14 @@ void test_layer_editor(const std::filesystem::path& folder)
         {
             // A job's result keeps where the user went while it ran, following the image by id.
             project user = p, result = p;
-            user.step = work_step::colours;
+            user.step = work_step::layers;
             user.view = view_mode::assembled;
             user.selected_layer = 1;
             std::swap(result.layers[0], result.layers[1]);
             result.step = work_step::sheets;
             result.cuts.clear();
             keep_view(result, user);
-            require(result.step == work_step::colours && result.selected_layer == 0 && result.view == view_mode::original,
+            require(result.step == work_step::layers && result.selected_layer == 0 && result.view == view_mode::original,
                     "A finished job undid the stage or selection chosen while it ran");
         }
         const auto back = load_project(folder / "layers03.offcut");
@@ -744,13 +744,13 @@ void test_layer_editor(const std::filesystem::path& folder)
     {
         project p;
         auto g = guidance_for(p, {});
-        require(g.text.starts_with("Add an image") && g.action == guidance_action::add_images, "Empty project guidance wrong");
+        require(g.text.starts_with("Set your box") && g.action == guidance_action::add_images, "Empty project guidance wrong");
         p.layers = {{"a", padded_subject()}};
         p.layers[0].visible = false;
         require(guidance_for(p, {}).level == guidance_level::problem, "All-hidden images not flagged");
         p.layers[0].visible = true;
         g = guidance_for(p, {});
-        require(g.text.starts_with("Arrange your images") && g.action == guidance_action::auto_, "Next step after adding wrong");
+        require(g.text.starts_with("Place your picture") && g.action == guidance_action::auto_, "Next step after adding wrong");
         p.options.smoothing = 0;
         p.options.layers = 2;
         p.layers[0].transform = place_image(p.layers[0], p.options, placement_mode::touch_edges, touch_bottom);
@@ -761,7 +761,7 @@ void test_layer_editor(const std::filesystem::path& folder)
         require(g.text == "Sheet 2 has 3 floating pieces: they reach no edge of the sheet." && g.action == guidance_action::show_sheets,
                 "Floating pieces not reported");
         p.stale = true;
-        require(guidance_for(p, {0, 3}).text.starts_with("Design changed"), "Stale sheets not reported first");
+        require(guidance_for(p, {0, 3}).text.starts_with("Your picture or box changed"), "Stale sheets not reported first");
         require(guidance_for(p, {0, 3}).action == guidance_action::make_sheets, "Stale sheets don't offer Make sheets (the local remake, not Auto)");
         {
             // What Remove floating pieces took out is said; specks aren't.
