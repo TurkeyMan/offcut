@@ -1719,7 +1719,7 @@ int main(int argc, char** argv)
                 {
                     // A planner's takes: four, a layer and a clearly different colour per sheet.
                     const auto one = [](const char* c2) {
-                        return std::format(R"({{"title":"t","look":"l","layers":[{{"what":"frame","colour":"#102030"}},{{"what":"ship","colour":"{}"}},{{"what":"sky","colour":"#f0f0e0"}}]}})", c2);
+                        return std::format(R"({{"title":"t","look":"l","detail":"d","shapes":"s","framing":"f","composition":"c","layers":[{{"what":"frame","colour":"#102030"}},{{"what":"ship","colour":"{}"}},{{"what":"sky","colour":"#f0f0e0"}}]}})", c2);
                     };
                     const auto doc = [&](const char* c2, int n) {
                         std::string t;
@@ -1738,6 +1738,25 @@ int main(int argc, char** argv)
                     require(planned.size() == 4 && planned[0].words.planes[1] == "ship" && planned[0].words.palette == takes[0].palette,
                             "Planned takes didn't reach the uploads");
                     d.options.layers = 5;
+                }
+                {
+                    // Try again without a planner: four other looks; and at ten
+                    // layers no two layers of a look share a colour.
+                    auto ten = d;
+                    ten.options.layers = 10;
+                    const auto again = prepare_describe_options(ten, "pirates", {}, 1);
+                    const auto first = prepare_describe_options(ten, "pirates", {}, 0);
+                    for (size_t i = 0; i < 4; ++i)
+                    {
+                        require(again[i].words.look != first[i].words.look, "Try again gave the same built-in looks");
+                        for (const auto* set : {&first, &again})
+                        {
+                            const auto& pal = (*set)[i].words.palette;
+                            for (size_t x = 0; x < pal.size(); ++x)
+                                for (size_t y = x + 1; y < pal.size(); ++y)
+                                    require(pal[x] != pal[y], "Two layers of a look share a colour");
+                        }
+                    }
                 }
                 // Four takes, each its own look and palette (a colour per layer).
                 const auto takes = prepare_describe_options(d, "a lighthouse");

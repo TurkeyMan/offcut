@@ -677,7 +677,7 @@ bool editor_window::key(const key_event& e)
     {
         case rap::key::escape:
             if (options_)
-                end_rounds("None of these: the drawings stay in the AI requests folder.");
+                escape_rounds();
             else if (cropping_)
                 end_crop(false);
             else if (drag_ != drag_kind::none && drag_ != drag_kind::pan && p->selected_layer >= 0)

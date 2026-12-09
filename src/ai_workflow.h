@@ -84,7 +84,9 @@ std::vector<ai_result> request_ai_options(const prepared_ai_upload&, int count, 
 // palette, front to back) and composition, so the options really differ.
 // With `takes` (from a planning model, director_takes), one upload each, its
 // layers and colours as given; without, four built-in looks.
-std::vector<prepared_ai_upload> prepare_describe_options(const project&, const std::string& description, const std::vector<scene_take>& takes = {});
+// `set` picks which four built-in looks (Try again shows the next).
+std::vector<prepared_ai_upload> prepare_describe_options(const project&, const std::string& description, const std::vector<scene_take>& takes = {},
+                                                         int set = 0);
 // Try again: the four drawings the user just saw go along after the
 // upload's own images, as option-1.png to option-4.png, so their words can
 // point at them ("2, with the sky of 4").

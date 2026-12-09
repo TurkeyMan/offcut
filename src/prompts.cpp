@@ -196,8 +196,16 @@ std::vector<std::array<uint8_t, 3>> default_palette(int sheets)
     // Middle planes: far apart in hue, and in lightness from their neighbours.
     static const rgb middle[] = {{0xc8, 0x74, 0x2a}, {0x8f, 0xb0, 0x4a}, {0x6b, 0x4f, 0x8a}, {0xe0, 0xc0, 0x5a}, {0x4f, 0x8f, 0xb0}, {0xb0, 0x4a, 0x5a}};
     std::vector<rgb> out{front};
+    // Past six middle planes the colours come round again, mixed halfway to
+    // the sky, so no two planes share one.
     for (size_t i = 0; int(out.size()) < std::max(sheets, 2) - 1; ++i)
-        out.push_back(middle[i % std::size(middle)]);
+    {
+        auto c = middle[i % std::size(middle)];
+        if (i >= std::size(middle))
+            for (int k = 0; k < 3; ++k)
+                c[k] = uint8_t((c[k] + sky[k]) / 2);
+        out.push_back(c);
+    }
     out.push_back(sky);
     return out;
 }

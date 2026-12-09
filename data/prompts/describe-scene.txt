@@ -6,7 +6,7 @@
 Draw the flat front design of a layered paper shadowbox, seen straight on: {sheets} flat paper layers, each depth one flat colour, nearer layers overlapping further ones.
 The scene: {description}
 {look}
-Compose it for this box from the start, as a paper artist would: a few large, clear shapes on each layer, bold readable silhouettes, and real depth between the layers. Nothing hangs in mid-air: every shape stands on the ground, rises from the frame, or overlaps a shape of its own layer.
+Compose it for this box from the start, as a paper artist would, with real depth between the layers, in this take's own level of detail, shape language and framing. Nothing hangs in mid-air: every shape stands on the ground, rises from the frame, or overlaps a shape of its own layer.
 Layers, near to far:
 {planes}
 Put the scene's own elements on these layers, nearest in front; each layer keeps its colour and its place in the depth order.

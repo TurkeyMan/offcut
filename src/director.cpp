@@ -354,10 +354,11 @@ std::vector<scene_take> validate_director_takes(std::string_view json, int sheet
     std::vector<scene_take> out;
     for (const auto& t : takes)
     {
-        properties(t, {"title", "look", "layers"});
+        properties(t, {"title", "look", "detail", "shapes", "framing", "composition", "layers"});
         scene_take take;
         take.title = nonempty(t, "title");
-        take.look = nonempty(t, "look");
+        take.look = nonempty(t, "look") + "\nDetail: " + nonempty(t, "detail") + ". Shapes: " + nonempty(t, "shapes") + ". Framing: " +
+                    nonempty(t, "framing") + ". Composition: " + nonempty(t, "composition") + ".";
         const auto& layers = array(field(t, "layers"));
         if (int(layers.size()) != sheets)
             invalid(std::format("each take needs exactly {} layers, front to back", sheets));
@@ -382,7 +383,8 @@ std::vector<scene_take> validate_director_takes(std::string_view json, int sheet
     return out;
 }
 std::vector<scene_take> director_takes(const director_endpoint& endpoint, const std::string& description, int sheets, double width_mm,
-                                       double height_mm, const std::string& more, const std::string& parent, const std::atomic_bool* cancel)
+                                       double height_mm, double min_width_mm, const std::string& more, const std::string& shown,
+                                       const std::string& parent, const std::atomic_bool* cancel)
 {
     if (cancel && cancel->load())
         throw ai_cancelled();
@@ -403,12 +405,27 @@ std::vector<scene_take> director_takes(const director_endpoint& endpoint, const 
     };
     put("{description}", description);
     put("{sheets}", std::to_string(sheets));
+    put("{min_width}", std::format("{:g} mm", min_width_mm));
     put("{frame}", std::format("{:.0f} × {:.0f} mm, {}", width_mm, height_mm, width_mm > height_mm ? "landscape" : width_mm < height_mm ? "portrait" : "square"));
-    put("{more}", more.find_first_not_of(" \t\r\n") == std::string::npos ? std::string() : "The user adds, after seeing four takes: " + more);
+    // Try again: the four takes just shown, so the next four are new, and
+    // what the user said about them (they may name them by number).
+    std::string again;
+    if (shown.find_first_not_of(" \t\r\n") != std::string::npos)
+        again = "The user has seen these four takes, numbered as shown, and wants four more. Don't repeat their ideas, styles or colour "
+                "schemes, unless the user asks to keep something from one:\n" + shown;
+    if (more.find_first_not_of(" \t\r\n") != std::string::npos)
+        again += (again.empty() ? "" : "\n") + std::string("The user says: ") + more;
+    put("{more}", again);
     request.instructions = prompt;
     request.input = "Return only the requested JSON document.";
     const auto layer = object_schema({{"what", str_schema()}, {"colour", str_schema()}});
-    const auto take = object_schema({{"title", str_schema()}, {"look", str_schema()}, {"layers", array_schema(layer)}});
+    const auto take = object_schema({{"title", str_schema()},
+                                     {"look", str_schema()},
+                                     {"detail", str_schema()},
+                                     {"shapes", str_schema()},
+                                     {"framing", str_schema()},
+                                     {"composition", str_schema()},
+                                     {"layers", array_schema(layer)}});
     request.schema = object_schema({{"takes", array_schema(take)}});
     request.schema_name = "offcut_takes";
     write(folder / "PROMPT.txt", request.instructions);

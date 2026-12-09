@@ -258,12 +258,31 @@ struct editor_window::describe_options
 {
     std::weak_ptr<project> doc;
     choose_round round = choose_round::takes;
-    std::string description;      // the words the takes were drawn from
-    uint32_t item = 0, version = 0;  // variations and fixes: the drawing they start from
+    std::string description;         // the words the takes were drawn from
+    uint32_t item = 0, version = 0;  // compositions and fixes: the drawing they start from
+    int tries = 0;                   // Try again: how many times this round was drawn again
     // One per drawing, in step: its request (look, palette, words) and result.
     std::vector<std::shared_ptr<prepared_ai_upload>> uploads;
     std::vector<ai_result> results;
+    // Between rounds: the drawing picked, shown while the next four come.
+    std::optional<raster> waiting;
+    std::string waiting_text;
 };
+namespace
+{
+// Compositions keep the chosen style and arrange the subject differently:
+// two fours, the second for Try again.
+const char* const compositions[] = {
+    "close: the main subject large, filling most of the frame, at eye level and centred",
+    "wide: the subject small in a big panoramic landscape, with lots of depth between the layers",
+    "low, looking up: the subject off-centre on a third, a strong diagonal through the frame",
+    "framed: looking through something near (an arch, window, branches or doorway) at the subject further back",
+    "high, looking down on the whole scene from above",
+    "symmetrical: the subject dead centre, with matching shapes either side",
+    "a tunnel of layers converging on a far point where the subject stands",
+    "the subject seen from behind or side-on, in silhouette against the backing",
+};
+}  // namespace
 void editor_window::describe_scene()
 {
     const auto text = describe_text_->text();
@@ -272,16 +291,24 @@ void editor_window::describe_scene()
         flash("Say what the box should show, in a few words, then Draw 4 options.");
         return;
     }
-    options_.reset();
+    end_rounds({});
     start_round(choose_round::takes, 0, 0, {});
 }
 void editor_window::start_round(choose_round round, uint32_t item, uint32_t version, const std::string& more)
 {
+    // Whatever stops this round from starting also ends the wait for it.
+    const auto give_up = [this](const std::string& why)
+    {
+        if (options_ && options_->waiting)
+            end_rounds({});
+        if (!why.empty())
+            flash(why);
+    };
     auto p = current();
     if (!p || p->busy)
-        return;
+        return give_up({});
     if (offer_settings())
-        return;
+        return give_up({});
     ai_accounts accounts;
     try
     {
@@ -289,53 +316,85 @@ void editor_window::start_round(choose_round round, uint32_t item, uint32_t vers
     }
     catch (const std::exception& e)
     {
+        give_up({});
         app_.ui.message(window_.get(), {.icon = message_spec::icon::error, .title = "AI providers", .text = e.what()});
         return;
     }
     const auto* drawer = drawing_account(accounts);
     if (!drawer)
     {
+        give_up({});
         flash("Drawing needs an image provider: Settings → AI providers → Draws with.", 20, "AI providers…",
               [this] { show_settings(app_.ui, window_.get(), settings_page::ai_providers); });
         return;
     }
-    // Drawing this round again: the four just shown go along, numbered.
-    const auto previous = options_ && options_->round == round ? options_ : nullptr;
+    // Drawing this round again (Try again): what was just shown is passed on.
+    const auto previous = options_ && options_->round == round && !options_->waiting ? options_ : nullptr;
+    const int tries = previous ? previous->tries + 1 : 0;
     const auto description = previous ? previous->description : describe_text_->text();
     const bool extra = more.find_first_not_of(" \t\r\n") != std::string::npos;
-    std::string about;
+    // Takes come from the planning model when there is one: four ideas made
+    // for these words, each with its own style, layers and colours. Without
+    // one, built-in looks (a second four on Try again).
+    const auto* planner = round == choose_round::takes ? planning_account(accounts) : nullptr;
+    const std::optional<director_endpoint> plans = planner ? std::optional(director_endpoint_for(*planner)) : std::nullopt;
+    // What the user sees named by number, for their words: the takes and
+    // compositions in words (they're drawn fresh, not as edits, so they
+    // don't cling to the old pictures); fixes also attach the old drawings.
+    std::string shown_words;
+    std::vector<raster> shown_pictures;
     if (previous)
-        about = "The images named option-1 to option-4 are the four drawings the user was just shown, numbered as they saw them.";
-    if (extra)
-        about += (about.empty() ? "" : " ") + std::string("The user adds: ") + more;
-    std::vector<raster> shown;
-    if (previous)
-        for (const auto& r : previous->results)
-            shown.push_back(r.image);
-    const auto drawing = *drawer;
-    // Every upload: the drawings just shown (Try again), then the account.
-    const auto finish = [shown, drawing](prepared_ai_upload u)
     {
-        if (!shown.empty())
-            attach_options(u, shown);
+        for (size_t i = 0; i < previous->uploads.size(); ++i)
+            shown_words += std::format("{}. {}\n", i + 1, previous->uploads[i]->words.look);
+        if (round == choose_round::fixes)
+            for (const auto& r : previous->results)
+                shown_pictures.push_back(r.image);
+    }
+    std::string about;
+    if (previous && !plans)
+        about = round == choose_round::fixes
+                    ? "The images named option-1 to option-4 are the four drawings the user was just shown, numbered as they saw them."
+                    : "The user was just shown four drawings, numbered:\n" + shown_words + "Draw something new, not one of those.";
+    if (extra)
+        about += (about.empty() ? "" : "\n") + std::string("The user says: ") + more;
+    const auto drawing = *drawer;
+    const auto finish = [shown_pictures, drawing](prepared_ai_upload u)
+    {
+        if (!shown_pictures.empty())
+            attach_options(u, shown_pictures);
         choose_ai_account(u, drawing);
         return std::make_shared<prepared_ai_upload>(std::move(u));
     };
-    // Takes come from the planning model when there is one: four ideas made
-    // for these words, each with its own layers and colours. Without one,
-    // four built-in looks.
-    const auto* planner = round == choose_round::takes ? planning_account(accounts) : nullptr;
-    const std::optional<director_endpoint> plans = planner ? std::optional(director_endpoint_for(*planner)) : std::nullopt;
     std::vector<std::shared_ptr<prepared_ai_upload>> uploads;
     try
     {
         std::vector<prepared_ai_upload> made;
         if (round == choose_round::takes)
         {
-            made = prepare_describe_options(*p, description);
+            made = prepare_describe_options(*p, description, {}, tries);
             if (!about.empty())
                 for (auto& u : made)
                     u.words.look += "\n" + about;
+        }
+        else if (round == choose_round::compositions)
+        {
+            // The style is settled: the chosen take's words, layers and
+            // colours, drawn fresh with a different arrangement each.
+            if (!chosen_style_)
+                throw std::runtime_error("Pick a take first.");
+            for (int i = 0; i < 4; ++i)
+            {
+                auto u = *chosen_style_;
+                u.images.clear();
+                u.item = item;
+                u.parent = version;
+                u.words.look += std::string("\nKeep exactly this style: its colours, level of detail and shape language. This drawing's composition: ") +
+                                compositions[(size_t(tries % 2) * 4 + size_t(i))] + ".";
+                if (!about.empty())
+                    u.words.look += "\n" + about;
+                made.push_back(std::move(u));
+            }
         }
         else
         {
@@ -343,14 +402,6 @@ void editor_window::start_round(choose_round round, uint32_t item, uint32_t vers
             const auto* v = index >= 0 ? find_version(p->layers[size_t(index)], version) : nullptr;
             if (!v)
                 throw std::runtime_error("The drawing these build on was removed.");
-            // Variations keep the drawing and vary one kind of detail each;
-            // fixes take the problems Offcut found, a different way each.
-            static const char* vary[] = {
-                "A subtle variation: keep the composition, layers and colours; vary only the outlines and small details of the shapes.",
-                "A subtle variation: keep the composition, layers and colours; vary only the main subject's pose and gesture.",
-                "A subtle variation: keep the composition, layers and colours; vary only the foreground shapes along the bottom and sides.",
-                "A subtle variation: keep the composition, layers and colours; vary only the distant shapes and the skyline.",
-            };
             static const char* fix[] = {
                 "Fix the problems by thickening thin parts and joining loose pieces to the neighbours of their own colour.",
                 "Fix the problems by simplifying: merge or leave out the small details that cause them.",
@@ -359,7 +410,7 @@ void editor_window::start_round(choose_round round, uint32_t item, uint32_t vers
             };
             for (int i = 0; i < 4; ++i)
             {
-                std::string words = round == choose_round::variations ? vary[i] : std::string(fix[i]) + " Problems found: " + v->findings;
+                std::string words = std::string(fix[i]) + " Problems found: " + v->findings;
                 if (!about.empty())
                     words += "\n" + about;
                 auto u = prepare_refinement(*p, item, version, ai_task::refine, words);
@@ -377,17 +428,18 @@ void editor_window::start_round(choose_round round, uint32_t item, uint32_t vers
     }
     catch (const std::exception& e)
     {
-        flash(e.what());
-        return;
+        return give_up(e.what());
     }
     const auto account = *drawer;
     auto key_of = test_key_ ? test_key_ : std::function<std::string(const ai_account&)>(load_account_key);
-    static const char* doing[] = {"Drawing 4 different takes", "Drawing 4 variations of your pick", "Drawing 4 ways to fix it"};
-    const std::string what = doing[int(round)];
+    static const char* doing[] = {"Drawing 4 different takes", "Drawing 4 compositions in your style", "Drawing 4 ways to fix it"};
+    const std::string what = plans ? std::string("Planning 4 takes, then drawing them") : doing[int(round)];
+    const int token = rounds_token_;
     with_ai_folder(p,
-                   [this, p, uploads, account, key_of, round, item, version, description, what, plans, finish, more, about](std::filesystem::path parent)
+                   [this, p, uploads, account, key_of, round, item, version, description, what, plans, finish, more, shown_words, tries,
+                    token](std::filesystem::path parent)
                    {
-                       if (p->busy)
+                       if (p->busy || token != rounds_token_)
                            return;
                        // Per drawing: its result, or empty when that request failed.
                        auto results = std::make_shared<std::vector<std::optional<ai_result>>>();
@@ -395,30 +447,26 @@ void editor_window::start_round(choose_round round, uint32_t item, uint32_t vers
                        auto weak = std::weak_ptr<void>(alive_);
                        p->ai_running = true;
                        app_.task(
-                           p, std::format("{} with {} · {}…", plans ? std::string("Planning 4 takes, then drawing them") : what, account.name, uploads.front()->endpoint.model),
-                           [drawn, parent, account, key_of, results, plans, finish, description, more, about, round](project& r)
+                           p, std::format("{} with {} · {}…", what, account.name, uploads.front()->endpoint.model),
+                           [drawn, parent, account, key_of, results, plans, finish, description, more, round, shown_words](project& r)
                            {
                                std::string key;
                                try
                                {
                                    r.activity.clear();
                                    if (round == choose_round::takes && !plans)
-                                       r.activity = "Offcut's own four looks: with a planning model (Settings → AI providers → Plans with), the takes are made for your words. ";
+                                       r.activity = "Offcut's own looks: with a planning model (Settings → AI providers → Plans with), the takes are made for your words. ";
                                    if (plans)
                                    {
                                        // Plan first; if that fails, draw the built-in looks and say so.
                                        try
                                        {
                                            const auto takes = director_takes(*plans, description, r.options.layers, r.options.width_mm, r.options.height_mm,
-                                                                             more, utf8(parent), r.cancel.get());
+                                                                             r.options.bridge_mm, more, shown_words, utf8(parent), r.cancel.get());
                                            auto made = prepare_describe_options(r, description, takes);
                                            drawn->clear();
                                            for (auto& u : made)
-                                           {
-                                               if (!about.empty())
-                                                   u.words.look += "\n" + about;
                                                drawn->push_back(finish(std::move(u)));
-                                           }
                                        }
                                        catch (const ai_cancelled&)
                                        {
@@ -426,7 +474,7 @@ void editor_window::start_round(choose_round round, uint32_t item, uint32_t vers
                                        }
                                        catch (const std::exception& e)
                                        {
-                                           r.activity = std::string("Planning the takes failed, so these are Offcut's own four looks: ") + e.what() + " ";
+                                           r.activity = std::string("Planning the takes failed, so these are Offcut's own looks: ") + e.what() + " ";
                                        }
                                    }
                                    const auto& uploads = *drawn;
@@ -468,24 +516,29 @@ void editor_window::start_round(choose_round round, uint32_t item, uint32_t vers
                                    throw std::runtime_error(account.name + ": " + redact_ai_secret(ai_failure_detail(e), key));
                                }
                            },
-                           [this, weak, p, drawn, results, round, item, version, description](bool success)
+                           [this, weak, p, drawn, results, round, item, version, description, tries, token](bool success)
                            {
-                               if (weak.expired() || !success)
-                                   return;
+                               if (weak.expired() || token != rounds_token_)
+                                   return;  // stopped meanwhile: the drawings stay in the AI requests folder
                                auto o = std::make_shared<describe_options>();
                                o->doc = p;
                                o->round = round;
                                o->item = item;
                                o->version = version;
                                o->description = description;
-                               for (size_t i = 0; i < results->size(); ++i)
-                                   if ((*results)[i])
-                                   {
-                                       o->uploads.push_back((*drawn)[i]);
-                                       o->results.push_back(std::move(*(*results)[i]));
-                                   }
+                               o->tries = tries;
+                               if (success)
+                                   for (size_t i = 0; i < results->size(); ++i)
+                                       if ((*results)[i])
+                                       {
+                                           o->uploads.push_back((*drawn)[i]);
+                                           o->results.push_back(std::move(*(*results)[i]));
+                                       }
                                if (o->results.empty())
+                               {
+                                   end_rounds({});
                                    return;
+                               }
                                options_ = std::move(o);
                                option_images_.clear();
                                option_hover_ = -1;
@@ -499,12 +552,17 @@ void editor_window::start_round(choose_round round, uint32_t item, uint32_t vers
 void editor_window::try_round_again()
 {
     const auto o = options_;
-    if (!o || o->doc.lock() != current())
+    if (!o || o->waiting || o->doc.lock() != current())
         return;
     start_round(o->round, o->item, o->version, chooser_more_->text());
 }
 void editor_window::end_rounds(const std::string& why)
 {
+    // A round still drawing is cancelled, and its drawings won't show.
+    if (options_ && options_->waiting)
+        if (auto p = options_->doc.lock(); p && p->ai_running && p->cancel)
+            p->cancel->store(true);
+    ++rounds_token_;
     options_.reset();
     option_images_.clear();
     sync_chooser();
@@ -512,14 +570,19 @@ void editor_window::end_rounds(const std::string& why)
         flash(why);
     canvas_->invalidate();
 }
+void editor_window::escape_rounds()
+{
+    const bool waiting = options_ && options_->waiting;
+    end_rounds(waiting ? "Stopped: your pick is kept, and the next four won't come." : "None of these: the drawings stay in the AI requests folder.");
+}
 void editor_window::sync_chooser()
 {
     const auto o = options_;
-    const bool on = o && o->doc.lock() == current();
+    const bool on = o && !o->waiting && o->doc.lock() == current();
     chooser_bar_->set_visible(on);
     if (!on)
         return;
-    static const char* title[] = {"Not quite? Say more, and draw 4 new takes:", "Not quite? Say more, and draw 4 new variations:",
+    static const char* title[] = {"Not quite? Say more, and draw 4 new takes:", "Not quite? Say more, and draw 4 new compositions:",
                                   "Not quite? Say more, and draw 4 new fixes:"};
     chooser_title_->set_text(title[int(o->round)]);
 }
@@ -527,21 +590,39 @@ void editor_window::pick_option(int i, bool stop)
 {
     const auto o = options_;
     auto p = o ? o->doc.lock() : nullptr;
-    if (!o || !p || p != current() || p->busy || i < 0 || i >= int(o->results.size()))
+    if (!o || o->waiting || !p || p != current() || p->busy || i < 0 || i >= int(o->results.size()))
         return;
     auto upload = o->uploads[size_t(i)];
     auto result = o->results[size_t(i)];
-    if (o->round == choose_round::takes)
+    if (o->round != choose_round::fixes)
     {
-        // A take is the whole frame: fitted to the working canvas, it's both
-        // the new item's picture and its first draft.
+        // A take or composition is the whole frame: fitted to the working
+        // canvas, it's the item's picture and draft.
         const auto g = dimensions(p->options);
         result.image = fit_raster(result.image, g.w, g.h);
         upload->composition = result.image;
     }
     const auto round = o->round;
-    end_rounds({});
+    if (round == choose_round::takes)
+        chosen_style_ = upload;
     const auto description = o->description;
+    // The pick stays on screen while Offcut builds it and draws the next four.
+    if (stop)
+        end_rounds({});
+    else
+    {
+        auto w = std::make_shared<describe_options>();
+        w->doc = p;
+        w->round = round;
+        w->description = description;
+        w->waiting = result.image;
+        w->waiting_text = round == choose_round::takes ? "Your style. Drawing 4 compositions in it…" : "Your pick. Checking it, then drawing fixes if it needs any…";
+        ++rounds_token_;
+        options_ = std::move(w);
+        option_images_.clear();
+        sync_chooser();
+        canvas_->invalidate();
+    }
     // What was kept: the item, its new version and what's still wrong with it.
     struct kept
     {
@@ -550,6 +631,7 @@ void editor_window::pick_option(int i, bool stop)
     };
     auto out = std::make_shared<kept>();
     auto weak = std::weak_ptr<void>(alive_);
+    const int token = rounds_token_;
     app_.task(
         p, "Making the layers from your pick…",
         [upload, result, description, round, out](project& r)
@@ -564,18 +646,22 @@ void editor_window::pick_option(int i, bool stop)
             const auto* v = find_version(l, l.version);
             out->issues = v ? std::max(0, v->issues) : 0;
         },
-        [this, weak, out, round, stop](bool success)
+        [this, weak, out, round, stop, token](bool success)
         {
-            if (weak.expired() || !success)
+            if (weak.expired())
                 return;
-            if (stop)
-                flash("Kept it. Draw it differently (in Layers) can carry on later.");
-            else if (round == choose_round::takes)
-                start_round(choose_round::variations, out->item, out->version, {});
+            if (!success || stop || token != rounds_token_)
+            {
+                if (token == rounds_token_)
+                    end_rounds(stop && success ? "Kept it. Draw it differently (in Layers) can carry on later." : "");
+                return;
+            }
+            if (round == choose_round::takes)
+                start_round(choose_round::compositions, out->item, out->version, {});
             else if (out->issues)
                 start_round(choose_round::fixes, out->item, out->version, {});
             else
-                flash("No defects left: every piece is held and wide enough to cut.");
+                end_rounds("No defects left: every piece is held and wide enough to cut.");
         },
         "Use a drawing");
 }
@@ -585,6 +671,26 @@ void editor_window::paint_options(painter& painter, size_f size)
     const auto o = options_;
     if (!o || o->doc.lock() != current())
         return;
+    painter.rect({0, 0, size.w, size.h}, 0, color{24, 27, 29}, std::nullopt);
+    const text_style heading{.fg = color{231, 224, 209}, .bold = true, .size = 18};
+    const text_style body{.fg = color{163, 176, 176}};
+    const float top = 76, pad = 16;
+    if (o->waiting)
+    {
+        // Between rounds: the pick, large, while the next four come.
+        if (option_images_.empty())
+        {
+            const auto small = contain(*o->waiting, 1200);
+            option_images_.push_back(app_.ui.create_image(small.width, small.height, pixel_format::rgba8, small.rgba.data(), size_t(small.width) * 4));
+        }
+        const auto& image = *option_images_.front();
+        painter.text({24, 16}, o->waiting_text, heading);
+        painter.text({24, 46}, "Esc stops here and keeps it.", body);
+        const auto dst = fit_inside({pad, top, size.w - pad * 2, size.h - top - pad}, float(image.width()), float(image.height()));
+        painter.image(image, {0, 0, float(image.width()), float(image.height())}, dst);
+        painter.rect({dst.x - 3, dst.y - 3, dst.w + 6, dst.h + 6}, 4, std::nullopt, rap::paint{theme_color::highlight});
+        return;
+    }
     if (option_images_.size() != o->results.size())
     {
         option_images_.clear();
@@ -594,33 +700,29 @@ void editor_window::paint_options(painter& painter, size_f size)
             option_images_.push_back(app_.ui.create_image(small.width, small.height, pixel_format::rgba8, small.rgba.data(), size_t(small.width) * 4));
         }
     }
-    painter.rect({0, 0, size.w, size.h}, 0, color{24, 27, 29, 235}, std::nullopt);
-    const text_style heading{.fg = color{231, 224, 209}, .bold = true, .size = 18};
-    const text_style body{.fg = color{163, 176, 176}};
-    static const char* heading_text[] = {"Pick a direction", "Pick the best version", "Pick a fix"};
+    static const char* heading_text[] = {"Pick a style", "Pick a composition", "Pick a fix"};
     static const char* body_text[] = {
-        "Four different takes. Click one to keep it and see 4 variations of it; Shift+click keeps it and stops. Esc: none of these.",
-        "Small variations of your pick. Click one to keep it; Offcut checks it and offers fixes if it needs any. Shift+click: keep it and stop.",
+        "Four different takes. Click one to settle the style, then pick a composition in it. Shift+click keeps it and stops. Esc: none of these.",
+        "Your style, four ways. Click one; Offcut checks it and offers fixes if it needs any. Shift+click keeps it and stops. Esc: none of these.",
         "Four ways to fix what Offcut found. Click one to keep it; Shift+click keeps it and stops. Esc: none of these."};
     painter.text({24, 16}, heading_text[int(o->round)], heading);
     painter.text({24, 46}, body_text[int(o->round)], body);
     const int n = int(option_images_.size());
     const int columns = n > 1 ? 2 : 1, rows = (n + columns - 1) / columns;
-    const float top = 76, pad = 16;
     const float cw = (size.w - pad * (columns + 1)) / columns, ch = (size.h - top - pad * (rows + 1)) / rows;
     for (int i = 0; i < n; ++i)
     {
         const auto& image = *option_images_[size_t(i)];
-        const rect_f cell{pad + (i % columns) * (cw + pad), top + pad + (i / columns) * (ch + pad), cw, ch};
+        // Each drawing under its number, as Try again's words can name it.
+        constexpr float label = 26;
+        const rect_f cell{pad + (i % columns) * (cw + pad), top + pad + (i / columns) * (ch + pad) + label, cw, ch - label};
         const auto dst = fit_inside(cell, float(image.width()), float(image.height()));
         painter.image(image, {0, 0, float(image.width()), float(image.height())}, dst);
         const bool hot = i == option_hover_;
         painter.rect({dst.x - 3, dst.y - 3, dst.w + 6, dst.h + 6}, 4, std::nullopt, hot ? rap::paint{theme_color::highlight} : rap::paint{color{90, 96, 98}});
         if (hot)
             painter.rect({dst.x - 1, dst.y - 1, dst.w + 2, dst.h + 2}, 3, std::nullopt, rap::paint{theme_color::highlight});
-        // Numbered as the words for Try again can name them.
-        painter.rect({dst.x + 10, dst.y + 10, 48, 48}, 24, color{24, 27, 29, 230}, rap::paint{color{240, 236, 226}});
-        painter.text({dst.x + 26, dst.y + 15}, std::to_string(i + 1), text_style{.fg = color{240, 236, 226}, .bold = true, .size = 26});
+        painter.text({dst.x, dst.y - label}, std::to_string(i + 1), text_style{.fg = hot ? color{240, 236, 226} : color{163, 176, 176}, .bold = true, .size = 17});
         option_rects_.push_back(dst);
     }
 }

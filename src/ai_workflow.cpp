@@ -95,7 +95,7 @@ prepared_ai_upload prepare_describe(const project& p, const std::string& descrip
     out.words.planes = describe_planes(p.options.layers);
     return out;
 }
-std::vector<prepared_ai_upload> prepare_describe_options(const project& p, const std::string& description, const std::vector<scene_take>& takes)
+std::vector<prepared_ai_upload> prepare_describe_options(const project& p, const std::string& description, const std::vector<scene_take>& takes, int set)
 {
     if (!takes.empty())
     {
@@ -120,25 +120,54 @@ std::vector<prepared_ai_upload> prepare_describe_options(const project& p, const
         rgb back;
     };
     static const look looks[] = {
-        {"This take: storybook. Bright, saturated colours on a sunny day; a close view, the subject large and central, bold playful shapes.", {}, {}, {}},
-        {"This take: moonlit night. Cool blues, violets and teals, a glowing moon low in the sky; a wide view, the subject smaller among tall "
-         "silhouettes, mysterious and calm.",
+        {"This take: storybook. Bright, saturated colours on a sunny day.\nDetail: bold and graphic, a few big flat shapes. Shapes: round and "
+         "bubbly. Framing: close, at eye level. Composition: the subject large and centred.", {}, {}, {}},
+        {"This take: moonlit night. Cool blues, violets and teals, a glowing moon low in the sky, mysterious and calm.\nDetail: intricate "
+         "filigree, lace-like cutwork with many small openings. Shapes: flowing and curvilinear. Framing: wide and panoramic, looking "
+         "through tall trees. Composition: a tunnel of layers converging on the moon.",
          {0x14, 0x1a, 0x2e},
          {{{0x3d, 0x5a, 0x9e}, {0x9a, 0x6f, 0xd0}, {0x2f, 0x8a, 0x8a}, {0xd0, 0xc0, 0xf0}, {0x5f, 0x96, 0xd8}, {0x1f, 0x5a, 0x4a}, {0x88, 0xc8, 0xc0}}},
          {0xf0, 0xe0, 0xa0}},
-        {"This take: golden hour. Warm ambers, rusts and gold in long evening light; seen from low down, the subject off to one side, strong "
-         "diagonals.",
+        {"This take: golden hour. Warm ambers, rusts and gold in long evening light.\nDetail: moderate. Shapes: angular and "
+         "geometric, faceted. Framing: low, looking up. Composition: the subject off-centre on a third, strong diagonals.",
          {0x3b, 0x1f, 0x14},
          {{{0xb0, 0x44, 0x2a}, {0xf0, 0xa0, 0x40}, {0x6e, 0x7d, 0x2a}, {0xf8, 0xe0, 0x70}, {0x8a, 0x3a, 0x5a}, {0xd0, 0x78, 0x68}, {0xb0, 0xb0, 0x60}}},
          {0xff, 0xf0, 0xd8}},
-        {"This take: winter morning. Soft, muted pastels and misty layers; a quiet, airy view framed by arching shapes, delicate and elegant, "
-         "with plenty of open sky.",
+        {"This take: winter morning. Soft, muted pastels and misty layers, quiet and airy.\nDetail: delicate, fine "
+         "edges. Shapes: soft and blobby, stylised folk-art. Framing: narrow, seen through an arch. Composition: symmetrical, a "
+         "silhouette against a big open sky.",
          {0x2e, 0x3a, 0x40},
          {{{0x6f, 0x93, 0xb6}, {0xd0, 0x90, 0xa6}, {0x93, 0xb8, 0x8e}, {0xe8, 0xd0, 0xa0}, {0x9a, 0x8a, 0xc8}, {0x5a, 0x74, 0x68}, {0xc0, 0xe0, 0xe8}}},
          {0xf8, 0xf8, 0xfa}},
+        // A second four, for Try again without a planning model.
+        {"This take: papercut folk art. Warm reds, cream and teal, cheerful and handmade.\nDetail: moderate, decorative patterns cut into "
+         "big shapes. Shapes: stylised folk-art, symmetrical motifs, scalloped edges. Framing: eye level, flat and frontal. Composition: "
+         "symmetrical, the subject centred with matching ornaments either side.",
+         {0x5a, 0x14, 0x14},
+         {{{0xc8, 0x3a, 0x2a}, {0xf0, 0xe0, 0xc0}, {0x2a, 0x7a, 0x78}, {0xe8, 0xa0, 0x30}, {0x8a, 0x4a, 0x7a}, {0xa8, 0xc8, 0x90}, {0x40, 0x50, 0x8a}}},
+         {0xf8, 0xf4, 0xe8}},
+        {"This take: noir. Black, greys and one red accent, dramatic and tense.\nDetail: bold and graphic, hard-edged silhouettes. "
+         "Shapes: angular, sharp, long shadows. Framing: high, looking down at a steep angle. Composition: a strong diagonal across the "
+         "frame, the subject small at one end.",
+         {0x0a, 0x0a, 0x0c},
+         {{{0x3a, 0x3a, 0x40}, {0xd0, 0x30, 0x30}, {0x70, 0x70, 0x7a}, {0xa8, 0xa8, 0xb0}, {0x50, 0x58, 0x60}, {0xd8, 0xd0, 0xc0}, {0x8a, 0x20, 0x20}}},
+         {0xf4, 0xf2, 0xee}},
+        {"This take: art deco. Deep teal, gold and cream, elegant and grand.\nDetail: fine and precise, repeated lines and sunbursts. "
+         "Shapes: geometric, stepped and fanned, crisp curves. Framing: wide, looking along an avenue or through a grand arch. Composition: "
+         "a tunnel of layers converging on a far point.",
+         {0x10, 0x30, 0x3a},
+         {{{0xc8, 0xa0, 0x40}, {0x1e, 0x7a, 0x70}, {0xe8, 0xd8, 0xa8}, {0x6a, 0x3a, 0x5a}, {0xa8, 0x78, 0x30}, {0x78, 0xb8, 0xa8}, {0x30, 0x58, 0x90}}},
+         {0xf6, 0xef, 0xe0}},
+        {"This take: pastel dawn. Peach, lilac and pale blue, soft and dreamy.\nDetail: simple, few shapes. Shapes: soft, blobby and "
+         "rounded, like cut felt. Framing: narrow and close on one part of the scene. Composition: off-centre, the subject low on a third "
+         "under a big sky.",
+         {0x4a, 0x3a, 0x5a},
+         {{{0xe8, 0x9a, 0x8a}, {0x8a, 0xb0, 0xc8}, {0xf0, 0xc8, 0xa0}, {0xa0, 0x88, 0xb8}, {0xc8, 0xd8, 0xa0}, {0xd0, 0xa0, 0xc0}, {0x78, 0x90, 0x70}}},
+         {0xfc, 0xf4, 0xf0}},
     };
     std::vector<prepared_ai_upload> out;
-    for (size_t i = 0; i < std::size(looks); ++i)
+    const size_t first = size_t(set % 2) * 4;
+    for (size_t i = first; i < first + 4; ++i)
     {
         const auto& l = looks[i];
         auto u = prepare_describe(p, description);
@@ -148,8 +177,16 @@ std::vector<prepared_ai_upload> prepare_describe_options(const project& p, const
         else
         {
             std::vector<rgb> palette{l.front};
+            // Past seven middle layers, the colours come round again mixed
+            // halfway to the back colour, so no two layers share one.
             for (size_t m = 0; int(palette.size()) < std::max(p.options.layers, 2) - 1; ++m)
-                palette.push_back(l.middle[m % l.middle.size()]);
+            {
+                auto c = l.middle[m % l.middle.size()];
+                if (m >= l.middle.size())
+                    for (int k = 0; k < 3; ++k)
+                        c[k] = uint8_t((c[k] + l.back[k]) / 2);
+                palette.push_back(c);
+            }
             palette.push_back(l.back);
             u.words.palette = std::move(palette);
         }

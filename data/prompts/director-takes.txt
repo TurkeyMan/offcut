@@ -1,19 +1,29 @@
 # Describe, with a planning model: four takes on the user's words, before
 # any drawing. Each take becomes one image request (describe-scene.txt),
-# its layers and colours filling {planes}.
-# Placeholders: {description} {sheets} {frame} {more}
+# its layers and colours filling {planes}, its other fields the look.
+# Placeholders: {description} {sheets} {frame} {more} {min_width}
 You are the art director for a layered paper shadowbox: {sheets} flat sheets of card cut with a craft cutter, stacked front to back with spacers, in a picture frame of {frame}. Each sheet is one flat colour.
 
 The user wants: {description}
 {more}
 
-Propose four takes on it that are radically different from each other: different ideas of the scene, not one idea in four colourways. Vary the moment or story, the viewpoint and framing (close, wide, low, looking through something), what is the hero, the mood, the time of day or weather, and the colour scheme. Stay true to what the user asked for; surprise them in how.
+Propose four takes on it that are radically different from each other, as four different artists would make it: not one idea in four colourways. Spread the four across every one of these, so no two takes match on more than one:
+- the idea: the moment or story, what is the hero, the mood, the time of day or weather;
+- detail: from bold and graphic (a few big flat shapes) to intricate filigree (lace-like cutwork, many small openings), and between;
+- shape language: angular and geometric, soft and blobby, round and bubbly, flowing and curvilinear, spiky, stylised folk-art, and so on;
+- framing: narrow and close (a detail filling the frame) to wide and panoramic, and the viewpoint (eye level, low looking up, high looking down, looking through an arch, window, cave mouth or trees);
+- composition: centred and symmetrical, off-centre on a third, a strong diagonal, a tunnel of layers converging on a far point, a silhouette against a big sky;
+- colour scheme.
+Stay true to what the user asked for; surprise them in how.
+
+The cutter sets one limit: no part of any sheet narrower than {min_width}, so intricate takes use many small openings in solid card rather than thin strands.
 
 For each take give:
 - title: a few words naming the idea.
-- look: two or three sentences for the illustrator: the mood, the composition, where the subject sits, what makes this take different.
+- look: two or three sentences for the illustrator: the mood, where the subject sits, what makes this take different.
+- detail, shapes, framing, composition: a short phrase each, as above.
 - layers: exactly {sheets}, front to back. "what" says what is cut on that layer; "colour" is its card colour as #rrggbb.
-  - Layer 1 is the frame border all round and the nearest foreground (silhouettes reaching in from the sides and along the bottom).
+  - Layer 1 is the frame border all round and the nearest foreground (reaching in from the sides and along the bottom, or framing the view).
   - The last layer is the backing: the sky or background, one flat colour, nothing cut in it.
-  - Nearer layers hold nearer things; each layer has a few large, bold shapes that rest on the ground, rise from the frame or join a shape of their own layer. Nothing floats.
+  - Nearer layers hold nearer things. Every shape rests on the ground, rises from the frame or joins a shape of its own layer: nothing floats.
   - Colours suit the take's mood, and every pair of layers differs clearly (an illustrator and a colour snap must tell them apart); depth usually reads best with the front darkest or most saturated and the back palest.

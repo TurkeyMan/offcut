@@ -184,23 +184,27 @@ private:
     rap::text_view* describe_text_ = nullptr;
     rap::spin* describe_layers_ = nullptr;
     rap::button* describe_go_ = nullptr;
-    // Four drawings to choose from, in rounds: different takes on the words,
-    // then subtle variations of the pick, then fixes for what's still wrong,
-    // until nothing is. Each round can be drawn again with added words.
+    // Four drawings to choose from, in rounds: different takes on the words
+    // (settles the style), then compositions in that style (settles the
+    // subject and its arrangement), then fixes for what's still wrong, until
+    // nothing is. Each round can be drawn again with added words.
     enum class choose_round
     {
         takes,
-        variations,
+        compositions,
         fixes,
     };
     struct describe_options;
     std::shared_ptr<describe_options> options_;
+    std::shared_ptr<prepared_ai_upload> chosen_style_;  // the take picked: what compositions keep
+    int rounds_token_ = 0;                               // a round's drawings show only if not stopped since
     rap::widget* chooser_bar_ = nullptr;
     rap::label* chooser_title_ = nullptr;
     rap::entry* chooser_more_ = nullptr;
     void start_round(choose_round, uint32_t item, uint32_t version, const std::string& more);
     void try_round_again();
     void end_rounds(const std::string& why);
+    void escape_rounds();  // Esc over the drawings
     void sync_chooser();
     std::vector<std::unique_ptr<rap::image>> option_images_;
     std::vector<rap::rect_f> option_rects_;
