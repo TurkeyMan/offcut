@@ -272,7 +272,66 @@ traced on its own, every time, with nothing shared. Section 5's gap list
 gains this: the sheets need a shared edge model before stage 4 editing can
 work.
 
-## 8. Open questions
+## 8. Three makers, three media
+
+Image models paint pixels but can't produce exact geometry, consistent
+layers or vectors. Language models reason, plan, judge pictures and write
+structured data, but can't draw. Offcut's own code is exact with geometry
+but has no taste. None of the three can make a shadowbox alone, so each works
+only in its own medium, and Offcut translates between them.
+
+| Maker | Medium | Does | Never does |
+|---|---|---|---|
+| Image model | pixels | the flat draft (stage 3); a sheet's hidden surface, inside a mask (stage 4) | own an edge, a layer boundary or a vector |
+| Language model (director, reviewer) | words and structured data | plan, choose roles, direct edits, judge renders, pick between candidates | draw, or write SVG |
+| Offcut | geometry | shared edges, relationships, tracing, the operations, checks, renders | decide what looks good |
+
+How they work together:
+
+1. **A shared vocabulary.** Offcut numbers everything the others need to talk
+   about: regions, sheets, edges, problems. It marks the numbers on the images
+   it sends. The language model refers to "region 12" and "sheet 4's edge
+   along region 7", never to coordinates it would have to guess.
+2. **Colour as the image model's protocol.** The image model is asked for
+   flat colours that mean something (a palette for layers in the draft;
+   agreed colours for roles in a sheet's hidden surface). Offcut snaps the
+   output to the palette and reads the meaning back. Pixels in, structure
+   out.
+3. **The director writes operations, not pictures.** Offcut provides a small
+   set of geometric operations on its own model: move a region to another
+   layer, merge, split along a line, echo an edge at d mm, extend behind to
+   the 45° margin, fill to the frame, open, add support behind region n,
+   cut a hole, set a sheet's role, colour or translucency. The language model
+   can't draw a support, but it can say "support region 12 from the trunk
+   behind sheet 3" and Offcut carries it out exactly. Most stage 4 work is
+   operations; the image model is called only where pixels are really needed
+   (detail, texture, an invented shape).
+4. **Small, masked image requests.** Every image-model request is one small,
+   well-defined question: "paint this masked area of sheet 5 as dusk grass,
+   given these surroundings", with the mask, the neighbouring sheets as
+   guides, and the colours to use. Never "redraw the sheet".
+5. **Choose rather than instruct.** Image models follow instructions loosely
+   but give variety cheaply. Ask for several candidates; Offcut throws out
+   the ones that break the rules; the language model picks the best of the
+   rest by taste. Steering by selection is more reliable than steering by
+   prompt.
+6. **Judge the object, not the parts.** Offcut renders the stack as it will
+   be seen (front-lit, backlit, tilted) and that render is what the reviewer
+   judges, with Offcut's measurements beside it. Taste is applied to the
+   real result, and the reviewer's findings come back as operations or
+   masked requests (point 3, point 4).
+7. **Procedural where possible.** Patterns that are really geometry (grass
+   edges, foliage, stars, hatching to dim the light) can come from Offcut
+   generators the director sets parameters for, instead of the image model:
+   exact, editable, and always in sync.
+
+The loop at every stage is then: the director plans in operations and
+masked requests; Offcut applies the operations and sends the requests; the
+image model paints the candidates; Offcut aligns them, snaps them and checks
+them; Offcut renders the result; the reviewer judges the render and writes
+the next operations. No maker ever works outside its medium.
+
+## 9. Open questions
 
 1. Are sheets printed with their detail, or plain card cut to shape (with
    detail only through light and edges)? This decides what stage 4's hidden
@@ -285,7 +344,7 @@ work.
 5. Limits for the bake: rounds, time, spending; what the person sees when
    they're reached.
 
-## 9. Worked example (to write)
+## 10. Worked example (to write)
 
 One picture followed through all five stages, with what each stage actually
 outputs, to test the rules above: a cat on grass under a tree, at dusk, in a
