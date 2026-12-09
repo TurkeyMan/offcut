@@ -3,11 +3,13 @@
 // director (plans and critiques, phase 2) slots in where marked.
 #include <algorithm>
 #include <chrono>
+#include <climits>
 #include <cmath>
 #include <format>
 #include <fstream>
 #include <future>
 #include <mutex>
+#include <ranges>
 #include "ai_json.h"
 #include "ai_workflow.h"
 #include "auto_loop.h"
@@ -286,6 +288,11 @@ struct round_log
         s.note = std::move(note);
         s.failed = failed;
     }
+    void note(size_t i, std::string text)
+    {
+        std::lock_guard lock(m);
+        steps.at(i).note = std::move(text);
+    }
     std::vector<step> copy()
     {
         std::lock_guard lock(m);
@@ -308,6 +315,65 @@ std::string drawing_label(const prepared_ai_upload& u)
         }
     return "a drawing";
 }
+// One refinement direction, worked until clean: the AI refines, Offcut
+// tidies and checks, and what's still wrong goes back to the AI the same
+// way, with the problems circled; at most `tries` drawings. All on a copy
+// of the project, so nothing is built until the user picks.
+struct refined
+{
+    ai_result result;  // the finished drawing (tidied), as a version's pixels
+    std::shared_ptr<prepared_ai_upload> upload;
+    int issues = 0;
+};
+refined refine_until_clean(const project& base, uint32_t item, std::shared_ptr<prepared_ai_upload> first, const std::string& direction,
+                           const ai_account& drawer, const std::string& key, const std::filesystem::path& parent, const std::atomic_bool* cancel,
+                           round_log& log, size_t step, int tries = 3)
+{
+    project scratch = base;
+    auto u = first;
+    refined best;
+    best.issues = INT_MAX;
+    for (int t = 0; t < tries; ++t)
+    {
+        auto r = request_ai_image(*u, key, parent, cancel);
+        apply_ai_result(scratch, *u, r);
+        tidy_locally(scratch, item, 2, nullptr);
+        const int index = scratch.find_layer(item);
+        if (index < 0)
+            throw std::runtime_error("The item being refined was removed.");
+        const auto& l = scratch.layers[size_t(index)];
+        const auto* v = find_version(l, l.version);
+        const int issues = v ? std::max(0, v->issues) : 0;
+        if (issues < best.issues)
+        {
+            best.result = r;
+            best.result.image = v->image;
+            best.upload = u;
+            best.issues = issues;
+        }
+        log.note(step, issues ? std::format("try {}: {} {} left, trying again", t + 1, issues, issues == 1 ? "problem" : "problems")
+                              : std::format("clean after {} {}", t + 1, t ? "tries" : "try"));
+        if (!issues || t + 1 == tries)
+            break;
+        if (cancel && cancel->load())
+            throw ai_cancelled();
+        auto next = prepare_refinement(scratch, item, l.version, ai_task::refine, direction + "\nProblems found: " + v->findings);
+        if (auto palette = parse_palette(v->palette); !palette.empty())
+        {
+            next.options.layers = int(palette.size());
+            next.words.palette = std::move(palette);
+        }
+        const auto g = dimensions(scratch.options);
+        attach_problems(next, mark_problems(v->image, validate_sheets(scratch.cuts, scratch.options, {}), g.w, g.h));
+        choose_ai_account(next, drawer);
+        u = std::make_shared<prepared_ai_upload>(std::move(next));
+    }
+    // Kept as a refinement of the drawing the user picked.
+    auto kept = std::make_shared<prepared_ai_upload>(*best.upload);
+    kept->parent = first->parent;
+    best.upload = kept;
+    return best;
+}
 }  // namespace
 struct editor_window::describe_options
 {
@@ -325,7 +391,8 @@ struct editor_window::describe_options
     // While drawing: the log of steps, shown on the canvas.
     bool working = false;
     std::shared_ptr<round_log> log;
-    bool built = false;  // a pick is already in the project (a composition or fix)
+    bool built = false;    // a pick is already in the project (a composition or fix)
+    bool unclean = false;  // refinements: none came out clean; these are the best
 };
 namespace
 {
@@ -427,6 +494,7 @@ void editor_window::start_round(choose_round round, uint32_t item, uint32_t vers
         return std::make_shared<prepared_ai_upload>(std::move(u));
     };
     std::vector<std::shared_ptr<prepared_ai_upload>> uploads;
+    std::vector<std::string> directions;  // refinements: each one's way, for its later tries
     try
     {
         std::vector<prepared_ai_upload> made;
@@ -475,14 +543,15 @@ void editor_window::start_round(choose_round round, uint32_t item, uint32_t vers
             const auto marked = mark_problems(v->image, validate_sheets(p->cuts, p->options, {}), g.w, g.h);
             for (int i = 0; i < 4; ++i)
             {
-                std::string words = std::format(
+                std::string direction = std::format(
                     "Refinement \"{}\": resolve every problem below; {}. problems.png is this same drawing with each problem circled in "
                     "magenta (the circles only point; never draw them). Change only the circled places; keep everything else exactly as it "
-                    "is.\nProblems found: {}",
-                    approach[i][0], approach[i][1], v->findings);
+                    "is.",
+                    approach[i][0], approach[i][1]);
                 if (!about.empty())
-                    words += "\n" + about;
-                auto u = prepare_refinement(*p, item, version, ai_task::refine, words);
+                    direction += "\n" + about;
+                directions.push_back(direction);
+                auto u = prepare_refinement(*p, item, version, ai_task::refine, direction + "\nProblems found: " + v->findings);
                 // Its own colours, front to back, so its layers stay as they are.
                 if (auto palette = parse_palette(v->palette); !palette.empty())
                 {
@@ -503,7 +572,8 @@ void editor_window::start_round(choose_round round, uint32_t item, uint32_t vers
     }
     const auto account = *drawer;
     auto key_of = test_key_ ? test_key_ : std::function<std::string(const ai_account&)>(load_account_key);
-    static const char* doing[] = {"Drawing 4 different takes", "Drawing 4 compositions in your style", "Drawing 4 refinements"};
+    static const char* doing[] = {"Drawing 4 different takes", "Drawing 4 compositions in your style",
+                                  "Refining 4 ways, each checked and redrawn until it's clean"};
     const std::string what = plans ? std::string("Planning 4 takes, then drawing them") : doing[int(round)];
     // The canvas shows what's happening until the four arrive: the pick, if
     // there is one, beside a log of each step with its time.
@@ -528,7 +598,7 @@ void editor_window::start_round(choose_round round, uint32_t item, uint32_t vers
     const int token = rounds_token_;
     with_ai_folder(p,
                    [this, p, uploads, account, key_of, round, item, version, description, what, plans, finish, more, shown_words, tries,
-                    token, log](std::filesystem::path parent)
+                    token, log, directions, drawing](std::filesystem::path parent)
                    {
                        if (token != rounds_token_)
                            return;
@@ -539,12 +609,14 @@ void editor_window::start_round(choose_round round, uint32_t item, uint32_t vers
                        }
                        // Per drawing: its result, or empty when that request failed.
                        auto results = std::make_shared<std::vector<std::optional<ai_result>>>();
+                       auto left = std::make_shared<std::vector<int>>();  // refinements: problems each still has
                        auto drawn = std::make_shared<std::vector<std::shared_ptr<prepared_ai_upload>>>(uploads);
                        auto weak = std::weak_ptr<void>(alive_);
                        p->ai_running = true;
                        app_.task(
                            p, std::format("{} with {} · {}…", what, account.name, uploads.front()->endpoint.model),
-                           [drawn, parent, account, key_of, results, plans, finish, description, more, round, shown_words, log](project& r)
+                           [drawn, parent, account, key_of, results, plans, finish, description, more, round, shown_words, log, directions, drawing, item,
+                            left](project& r)
                            {
                                std::string key;
                                try
@@ -583,15 +655,29 @@ void editor_window::start_round(choose_round round, uint32_t item, uint32_t vers
                                    key = key_of(account);
                                    // Each drawing is its own request, all at once.
                                    std::vector<std::future<ai_result>> pending;
+                                   // Refinements work on a copy of the project, so nothing is built until a pick.
+                                   const auto base = round == choose_round::fixes ? std::make_shared<project>(r) : nullptr;
+                                   left->assign(uploads.size(), 0);
                                    for (size_t n = 0; n < uploads.size(); ++n)
                                    {
                                        const auto& u = uploads[n];
                                        const auto step = log->add(std::format("{}. Drawing {} with {}", n + 1, drawing_label(*u), u->endpoint.model));
                                        pending.push_back(std::async(std::launch::async,
-                                                                    [u, &key, &parent, &r, log, step]
+                                                                    [u, &key, &parent, &r, log, step, base, n, directions, drawing, item, left]
                                                                     {
                                                                         try
                                                                         {
+                                                                            if (base)
+                                                                            {
+                                                                                auto done = refine_until_clean(*base, item, u, directions.at(n), drawing, key, parent,
+                                                                                                               r.cancel.get(), *log, step);
+                                                                                (*left)[n] = done.issues;
+                                                                                *u = *done.upload;
+                                                                                log->done(step, done.issues ? std::format("best has {} {} left", done.issues,
+                                                                                                                          done.issues == 1 ? "problem" : "problems")
+                                                                                                            : "clean");
+                                                                                return done.result;
+                                                                            }
                                                                             auto made = u->images.empty() ? request_ai_options(*u, 1, key, parent, r.cancel.get()).at(0)
                                                                                                           : request_ai_image(*u, key, parent, r.cancel.get());
                                                                             log->done(step);
@@ -643,7 +729,7 @@ void editor_window::start_round(choose_round round, uint32_t item, uint32_t vers
                                    throw std::runtime_error(account.name + ": " + redact_ai_secret(ai_failure_detail(e), key));
                                }
                            },
-                           [this, weak, p, drawn, results, round, item, version, description, tries, token](bool success)
+                           [this, weak, p, drawn, results, round, item, version, description, tries, token, left](bool success)
                            {
                                if (weak.expired() || token != rounds_token_)
                                    return;  // stopped meanwhile: the drawings stay in the AI requests folder
@@ -655,9 +741,14 @@ void editor_window::start_round(choose_round round, uint32_t item, uint32_t vers
                                o->version = version;
                                o->description = description;
                                o->tries = tries;
+                               // Refinements: only the clean ones, if any came out clean.
+                               const bool any_clean = round == choose_round::fixes &&
+                                                      std::ranges::any_of(std::views::iota(size_t(0), results->size()),
+                                                                          [&](size_t i) { return (*results)[i] && i < left->size() && !(*left)[i]; });
+                               o->unclean = round == choose_round::fixes && !any_clean;
                                if (success)
                                    for (size_t i = 0; i < results->size(); ++i)
-                                       if ((*results)[i])
+                                       if ((*results)[i] && !(any_clean && i < left->size() && (*left)[i]))
                                        {
                                            o->uploads.push_back((*drawn)[i]);
                                            o->results.push_back(std::move(*(*results)[i]));
@@ -901,9 +992,12 @@ void editor_window::paint_options(painter& painter, size_f size)
     static const char* body_text[] = {
         "Four different takes. Click one to settle the style, then pick a composition in it. Shift+click keeps it and stops. Esc: none of these.",
         "Your style, four ways. Click one; Offcut checks and tidies it, and offers one round of refinements if anything's left. Shift+click keeps it and stops. Esc: none of these.",
-        "Offcut's check found pieces that may not hold or cut well: four ways to refine them. Click one to keep it; Shift+click keeps it and stops. Esc: none of these."};
+        "Four refinements, each checked and redrawn until Offcut's check found nothing left. Click one to keep it. Esc: none of these."};
     painter.text({24, 16}, heading_text[int(o->round)], heading);
-    painter.text({24, 46}, body_text[int(o->round)], body);
+    painter.text({24, 46},
+                 o->unclean ? "None came out fully clean after three tries each; these are the best. What's left shows red in Layers. Esc: none of these."
+                            : body_text[int(o->round)],
+                 body);
     const int n = int(option_images_.size());
     const int columns = n > 1 ? 2 : 1, rows = (n + columns - 1) / columns;
     const float cw = (size.w - pad * (columns + 1)) / columns, ch = (size.h - top - pad * (rows + 1)) / rows;
