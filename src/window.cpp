@@ -27,6 +27,11 @@ std::shared_ptr<project> editor_window::current() const
 }
 namespace
 {
+// A millimetre box: the number, then its unit, so the label stays short.
+L::hbox mm(L::spin s)
+{
+    return L::hbox{std::move(s).width(10_ch), L::label{"mm"}, L::spacer{}};
+}
 std::vector<std::string> preset_names()
 {
     std::vector<std::string> names;
@@ -92,18 +97,18 @@ void show_project_setup(rap::ui& ui, rap::window* parent, transform_options opti
                           {"Frame size",
                            L::hbox{
                                L::drop_down{preset_names(), options.size_preset}.bind(state->preset).on_changed(size_changed).stretch(),
-                               L::tool_button{orientation_icon(false), "Portrait"}
-                                   .toggle(!options.landscape)
-                                   .bind(state->portrait)
-                                   .on_toggled([orient](bool) { orient(false); }),
                                L::tool_button{orientation_icon(true), "Landscape"}
                                    .toggle(options.landscape)
                                    .bind(state->landscape)
                                    .on_toggled([orient](bool) { orient(true); }),
+                               L::tool_button{orientation_icon(false), "Portrait"}
+                                   .toggle(!options.landscape)
+                                   .bind(state->portrait)
+                                   .on_toggled([orient](bool) { orient(false); }),
                            }},
-                          {"Frame width (mm)", L::spin{30, 1000, options.width_mm, 1, 1}.bind(state->width).on_changed(custom)},
-                          {"Frame height (mm)", L::spin{30, 1000, options.height_mm, 1, 1}.bind(state->height).on_changed(custom)},
-                          {"Margin (mm)", L::spin{2, 100, options.border_mm, .5, 1}.bind(state->border)},
+                          {"Frame width", mm(L::spin{30, 1000, options.width_mm, 1, 1}.bind(state->width).on_changed(custom))},
+                          {"Frame height", mm(L::spin{30, 1000, options.height_mm, 1, 1}.bind(state->height).on_changed(custom))},
+                          {"Margin", mm(L::spin{2, 100, options.border_mm, .5, 1}.bind(state->border))},
                       },
                       L::label{options.placement == placement_mode::touch_edges
                                    ? "Images start touching the bottom of the opening. Move, scale, rotate and crop each one on the canvas."
@@ -274,27 +279,27 @@ void editor_window::build()
                                  {"Frame",
                                           L::hbox{
                                               L::drop_down{preset_names(), 9}.bind(size_).on_changed([this](int i) { choose_size(i); }).stretch(),
-                                              L::tool_button{orientation_icon(false), "Portrait"}.toggle(true).bind(portrait_).on_toggled([this](bool) { orient(false); }),
-                                              L::tool_button{orientation_icon(true), "Landscape"}.toggle(false).bind(landscape_).on_toggled([this](bool) { orient(true); }),
+                                              L::tool_button{orientation_icon(true), "Landscape"}.toggle(true).bind(landscape_).on_toggled([this](bool) { orient(true); }),
+                                              L::tool_button{orientation_icon(false), "Portrait"}.toggle(false).bind(portrait_).on_toggled([this](bool) { orient(false); }),
                                           }},
-                                         {"Frame width (mm)", L::spin{30, 1000, 200, 1, 1}.bind(width_).on_changed(resized).tooltip("What fits inside your frame: the width every sheet is cut to")},
-                                         {"Frame height (mm)", L::spin{30, 1000, 200, 1, 1}.bind(height_).on_changed(resized).tooltip("What fits inside your frame: the height every sheet is cut to")},
+                                         {"Frame width", mm(L::spin{30, 1000, 200, 1, 1}.bind(width_).on_changed(resized).tooltip("What fits inside your frame: the width every sheet is cut to"))},
+                                         {"Frame height", mm(L::spin{30, 1000, 200, 1, 1}.bind(height_).on_changed(resized).tooltip("What fits inside your frame: the height every sheet is cut to"))},
                              }
                                  .align_group("inspector"),
                              L::check{"Same margin on all sides", true}.bind(same_border_).on_toggled([this](bool same) { border_mode(same); }),
-                                     L::form{{"Margin (mm)", L::spin{2, 100, 10, .5, 1}.bind(border_).on_changed(changed).tooltip(
-                                                               "Card kept all round on every sheet: what the frame's lip covers, plus any border you want to show. It holds the pieces in place.")}}.align_group("inspector").handle(uniform_width_),
+                                     L::form{{"Margin", mm(L::spin{2, 100, 10, .5, 1}.bind(border_).on_changed(changed).tooltip(
+                                                               "Card kept all round on every sheet: what the frame's lip covers, plus any border you want to show. It holds the pieces in place."))}}.align_group("inspector").handle(uniform_width_),
                                      L::form{
-                                         {"Top margin (mm)", L::spin{2, 100, 10, .5, 1}.bind(top_).on_changed(changed)},
-                                         {"Bottom margin (mm)", L::spin{2, 100, 10, .5, 1}.bind(bottom_).on_changed(changed)},
-                                         {"Left margin (mm)", L::spin{2, 100, 10, .5, 1}.bind(left_).on_changed(changed)},
-                                         {"Right margin (mm)", L::spin{2, 100, 10, .5, 1}.bind(right_).on_changed(changed)},
+                                         {"Top margin", mm(L::spin{2, 100, 10, .5, 1}.bind(top_).on_changed(changed))},
+                                         {"Bottom margin", mm(L::spin{2, 100, 10, .5, 1}.bind(bottom_).on_changed(changed))},
+                                         {"Left margin", mm(L::spin{2, 100, 10, .5, 1}.bind(left_).on_changed(changed))},
+                                         {"Right margin", mm(L::spin{2, 100, 10, .5, 1}.bind(right_).on_changed(changed))},
                                      }
                                          .align_group("inspector")
                                          .handle(side_widths_)
                                          .visible(false),
-                             L::form{{"Spacer gap (mm)", L::spin{0, 50, 5, .5, 1}.bind(gap_).on_changed(changed).tooltip(
-                                                             "Foam spacer thickness; sets hidden overlap for a 45° view")}}
+                             L::form{{"Spacer gap", mm(L::spin{0, 50, 5, .5, 1}.bind(gap_).on_changed(changed).tooltip(
+                                                             "Foam spacer thickness; sets hidden overlap for a 45° view"))}}
                                  .align_group("inspector"),
                              // Then the picture: described in words, drawn straight as
                              // layers, or pictures of your own (docs/ui-rework.md, ①).
@@ -340,8 +345,8 @@ void editor_window::build()
                                                                    p->name = s;
                                                                    edited("Rename project", "name", false);
                                                                })},
-                                              {"Min. width (mm)", L::spin{.5, 10, 2, .5, 1}.bind(bridge_).on_changed(changed).tooltip(
-                                                                      "How far a picture rests into the border, and the narrowest feature requested from AI")},
+                                              {"Min. width", mm(L::spin{.5, 10, 2, .5, 1}.bind(bridge_).on_changed(changed).tooltip(
+                                                                      "How far a picture rests into the border, and the narrowest feature requested from AI"))},
                                               {"Smoothing", L::spin{0, 6, 2}.bind(smooth_).on_changed(changed)},
                                           }
                                               .align_group("inspector"),
@@ -449,10 +454,10 @@ void editor_window::build()
                                      // neither (docs/ux-design.md section 5).
                                      L::vbox{
                                      L::form{
-                                         {"X (mm)", image_field(0, -2000, 2000, .5, 1)},
-                                         {"Y (mm)", image_field(1, -2000, 2000, .5, 1)},
-                                         {"W (mm)", image_field(2, 1, 4000, .5, 1)},
-                                         {"H (mm)", image_field(3, 1, 4000, .5, 1)},
+                                         {"X", mm(image_field(0, -2000, 2000, .5, 1))},
+                                         {"Y", mm(image_field(1, -2000, 2000, .5, 1))},
+                                         {"W", mm(image_field(2, 1, 4000, .5, 1))},
+                                         {"H", mm(image_field(3, 1, 4000, .5, 1))},
                                          {"Rotation (°)", image_field(4, -180, 180, 1, 1)},
                                      }
                                          .align_group("inspector"),
