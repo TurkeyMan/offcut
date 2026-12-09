@@ -297,12 +297,12 @@ struct round_log
 std::string drawing_label(const prepared_ai_upload& u)
 {
     const auto& look = u.task == ai_task::describe_scene ? u.words.look : u.words.instructions;
-    for (const std::string_view key : {"This drawing's composition: ", "This take: ", "Fix the problems by "})
+    for (const std::string_view key : {"This drawing's composition: ", "This take: ", "Refinement \""})
         if (const auto at = look.find(key); at != std::string::npos)
         {
             auto text = look.substr(at + key.size());
-            text = text.substr(0, std::min(text.find_first_of(":.\n"), size_t(60)));
-            if (key.starts_with("Fix"))
+            text = text.substr(0, std::min(text.find_first_of(":.\"\n"), size_t(48)));
+            if (key.starts_with("Refinement"))
                 text = "refinement: " + text;
             return text;
         }
@@ -462,15 +462,24 @@ void editor_window::start_round(choose_round round, uint32_t item, uint32_t vers
             const auto* v = index >= 0 ? find_version(p->layers[size_t(index)], version) : nullptr;
             if (!v)
                 throw std::runtime_error("The drawing these build on was removed.");
-            static const char* fix[] = {
-                "Fix the problems by thickening thin parts and joining loose pieces to the neighbours of their own colour.",
-                "Fix the problems by simplifying: merge or leave out the small details that cause them.",
-                "Fix the problems by reshaping: let each problem piece rest on the ground, or reach the frame.",
-                "Fix the problems by moving each problem detail onto a larger shape of its own colour, or into the layer behind.",
+            // Every refinement resolves every problem the check found, each
+            // its own way; the drawing goes with the problems circled, so all
+            // four work on the same places.
+            static const char* approach[][2] = {
+                {"Thicken and join", "thicken each circled thin part to at least the minimum width, and join each loose piece to a neighbour of its own colour"},
+                {"Simplify", "simplify: merge the circled small details into the larger shapes beside them, or leave them out"},
+                {"Reshape", "reshape each circled piece so it is wider and rests on the ground, the frame or a larger shape of its colour"},
+                {"Bolder shapes", "redraw the circled areas with fewer, bolder shapes in the same colours, keeping what they show"},
             };
+            const auto g = dimensions(p->options);
+            const auto marked = mark_problems(v->image, validate_sheets(p->cuts, p->options, {}), g.w, g.h);
             for (int i = 0; i < 4; ++i)
             {
-                std::string words = std::string(fix[i]) + " Problems found: " + v->findings;
+                std::string words = std::format(
+                    "Refinement \"{}\": resolve every problem below; {}. problems.png is this same drawing with each problem circled in "
+                    "magenta (the circles only point; never draw them). Change only the circled places; keep everything else exactly as it "
+                    "is.\nProblems found: {}",
+                    approach[i][0], approach[i][1], v->findings);
                 if (!about.empty())
                     words += "\n" + about;
                 auto u = prepare_refinement(*p, item, version, ai_task::refine, words);
@@ -479,7 +488,9 @@ void editor_window::start_round(choose_round round, uint32_t item, uint32_t vers
                 {
                     u.options.layers = int(palette.size());
                     u.words.palette = std::move(palette);
+                    assemble(u);
                 }
+                attach_problems(u, marked);
                 made.push_back(std::move(u));
             }
         }

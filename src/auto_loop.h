@@ -139,6 +139,10 @@ std::string auto_ceiling(const auto_settings&, bool can_draw);
 std::string plan_text(const std::string& plan_json);
 // The overlay with numbered marks (m ids) that the director sees.
 raster auto_overlay(const std::vector<cut_layer>& cuts, const validation&);
+// The drawing itself with each problem Offcut found circled in magenta (a
+// colour no palette uses), for the image model to refine exactly there.
+// Piece positions are on the canvas_w × canvas_h working canvas.
+raster mark_problems(const raster& drawing, const validation&, int canvas_w, int canvas_h);
 // The picture the sheets show front to back, each in its palette colour: the
 // version as the import snapped it, at the frame's working size (what
 // apply_local_ops takes).

@@ -592,6 +592,33 @@ raster auto_overlay(const std::vector<cut_layer>& cuts, const validation& v)
     paint(v.thin, {165, 82, 0});
     return image;
 }
+raster mark_problems(const raster& drawing, const validation& v, int canvas_w, int canvas_h)
+{
+    auto image = drawing;
+    if (!image.valid() || canvas_w <= 0 || canvas_h <= 0)
+        return image;
+    const double sx = double(image.width) / canvas_w, sy = double(image.height) / canvas_h, scale = std::sqrt(sx * sy);
+    const double thickness = std::max(2.0, 2.5 * scale);
+    const auto ring = [&](const piece_note& piece)
+    {
+        const double cx = piece.x * sx, cy = piece.y * sy;
+        const double r = std::clamp(std::sqrt(double(piece.pixels)) * 1.2 + 8, 10.0, 60.0) * scale;
+        const int x0 = std::max(0, int(cx - r - thickness)), x1 = std::min(image.width - 1, int(cx + r + thickness));
+        const int y0 = std::max(0, int(cy - r - thickness)), y1 = std::min(image.height - 1, int(cy + r + thickness));
+        for (int y = y0; y <= y1; ++y)
+            for (int x = x0; x <= x1; ++x)
+                if (std::abs(std::hypot(x - cx, y - cy) - r) <= thickness / 2)
+                {
+                    auto* pixel = image.rgba.data() + (size_t(y) * image.width + x) * 4;
+                    pixel[0] = 255, pixel[1] = 0, pixel[2] = 255, pixel[3] = 255;
+                }
+    };
+    for (const auto& piece : v.floating)
+        ring(piece);
+    for (const auto& piece : v.thin)
+        ring(piece);
+    return image;
+}
 const ai_account* drawing_account(const ai_accounts& accounts)
 {
     const auto draws = [](const ai_account& a)

@@ -194,6 +194,10 @@ std::vector<prepared_ai_upload> prepare_describe_options(const project& p, const
     }
     return out;
 }
+void attach_problems(prepared_ai_upload& u, const raster& marked)
+{
+    u.images.push_back({"problems.png", upload_png(marked)});
+}
 void attach_options(prepared_ai_upload& u, const std::vector<raster>& shown)
 {
     for (size_t i = 0; i < shown.size(); ++i)

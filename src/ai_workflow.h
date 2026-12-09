@@ -91,6 +91,9 @@ std::vector<prepared_ai_upload> prepare_describe_options(const project&, const s
 // upload's own images, as option-1.png to option-4.png, so their words can
 // point at them ("2, with the sky of 4").
 void attach_options(prepared_ai_upload&, const std::vector<raster>& shown);
+// Refinements: the drawing with its problems circled (mark_problems), as
+// problems.png after the upload's own images.
+void attach_problems(prepared_ai_upload&, const raster& marked);
 prepared_ai_upload prepare_describe(const project&, const std::string& description);
 // The layers a described scene is asked for, near to far.
 std::vector<std::string> describe_planes(int sheets);
