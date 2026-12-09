@@ -799,7 +799,7 @@ void editor_window::pick_option(int i, bool stop)
             if (!said.empty())
                 r.activity = said + (out->issues ? std::format(" {} still to refine.", out->issues) : " Nothing left to refine.");
         },
-        [this, weak, out, stop, token](bool success)
+        [this, weak, out, stop, token, round](bool success)
         {
             if (weak.expired())
                 return;
@@ -811,11 +811,14 @@ void editor_window::pick_option(int i, bool stop)
                     end_rounds(stop && success ? "Kept it. Draw it differently (in Layers) can carry on later." : "");
                 return;
             }
-            if (out->issues)
+            // One refinement round: after it, Layers, saying what's left.
+            if (out->issues && round != choose_round::fixes)
                 start_round(choose_round::fixes, out->item, out->version, {});
             else
             {
-                end_rounds("Offcut's check found nothing to refine: every piece is held and wide enough to cut.");
+                end_rounds(out->issues ? std::format("Done. {} {} left for you to look at in Layers (marked red).", out->issues,
+                                                     out->issues == 1 ? "problem is" : "problems are")
+                                       : "Offcut's check found nothing to refine: every piece is held and wide enough to cut.");
                 set_stage(work_step::layers);
             }
         },
@@ -897,7 +900,7 @@ void editor_window::paint_options(painter& painter, size_f size)
     static const char* heading_text[] = {"Pick a style", "Pick a composition", "Pick a refinement"};
     static const char* body_text[] = {
         "Four different takes. Click one to settle the style, then pick a composition in it. Shift+click keeps it and stops. Esc: none of these.",
-        "Your style, four ways. Click one; Offcut checks it and offers refinements if its check finds anything. Shift+click keeps it and stops. Esc: none of these.",
+        "Your style, four ways. Click one; Offcut checks and tidies it, and offers one round of refinements if anything's left. Shift+click keeps it and stops. Esc: none of these.",
         "Offcut's check found pieces that may not hold or cut well: four ways to refine them. Click one to keep it; Shift+click keeps it and stops. Esc: none of these."};
     painter.text({24, 16}, heading_text[int(o->round)], heading);
     painter.text({24, 46}, body_text[int(o->round)], body);

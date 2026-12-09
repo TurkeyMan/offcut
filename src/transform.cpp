@@ -1710,13 +1710,40 @@ sheet_result make_sheets(const std::vector<layer>& layers, const transform_optio
             if (l.visible && l.type == layer_type::ai_illustration && l.version != 0)
                 if (const auto* v = find_version(l, l.version); v && !v->palette.empty())
                     palette = parse_palette(v->palette);
+        const auto picture = flatten(layers, kept);
+        // A layer whose colour the drawing never used would be an empty
+        // sheet: the sheets are the colours it did use (the front and the
+        // backing always), still front to back.
         if (!palette.empty())
+        {
+            std::vector<size_t> uses(palette.size());
+            size_t sampled = 0;
+            for (size_t p = 0; p + 3 < picture.rgba.size(); p += 4 * 3)
+            {
+                size_t best = 0;
+                int best_d = INT_MAX;
+                for (size_t c = 0; c < palette.size(); ++c)
+                {
+                    const int dr = picture.rgba[p] - palette[c][0], dg = picture.rgba[p + 1] - palette[c][1], db = picture.rgba[p + 2] - palette[c][2];
+                    if (const int d = dr * dr + dg * dg + db * db; d < best_d)
+                        best_d = d, best = c;
+                }
+                ++uses[best];
+                ++sampled;
+            }
+            std::vector<std::array<uint8_t, 3>> used;
+            for (size_t c = 0; c < palette.size(); ++c)
+                if (c == 0 || c + 1 == palette.size() || uses[c] * 1000 >= sampled * 3)
+                    used.push_back(palette[c]);
+            palette = std::move(used);
             kept.layers = int(palette.size());
-        auto imported = layers_from_illustration(flatten(layers, kept), kept, palette, true);
+        }
+        auto imported = layers_from_illustration(picture, kept, palette, true);
         sheet_result out{std::move(imported.layers), std::move(imported.removed_per_layer), std::move(imported.removed)};
         out.moved_back = imported.moved_back;
         out.method = "from the AI drawing's colours";
         out.tones_found = imported.tones_found;
+        out.tones_wanted = palette.empty() ? o.layers : int(palette.size());
         return said_moved(std::move(out));
     }
     return said_moved(simplified(layers, o));

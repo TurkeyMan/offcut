@@ -123,6 +123,7 @@ struct sheet_result
     std::vector<piece_note> removed;  // the floating pieces removed, specks included
     size_t moved_back = 0;            // floating pieces moved onto the layer behind (o.connect)
     int tones_found = 0;              // an AI result's distinct tones (1% or more); 0 not measured
+    int tones_wanted = 0;             // the sheets it was snapped to (its palette's colours in use)
     std::string method;               // how the layers were decided, in words
 };
 // A common working-canvas tone map becomes depth-limited sheets with hidden

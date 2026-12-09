@@ -398,7 +398,7 @@ validation rebuild_sheets(project& p)
     p.dirty = true;
     auto v = validate_sheets(p.cuts, p.options, built.removed);
     v.tones_found = built.tones_found;
-    v.tones_wanted = built.tones_found ? p.options.layers : 0;
+    v.tones_wanted = built.tones_found ? (built.tones_wanted ? built.tones_wanted : p.options.layers) : 0;
     return v;
 }
 namespace

@@ -1759,6 +1759,30 @@ int main(int argc, char** argv)
                     }
                 }
                 {
+                    // A drawing using 3 of its 5 colours makes 3 sheets, and
+                    // that isn't a problem to refine.
+                    project t;
+                    t.options.layers = 5;
+                    const auto pal = default_palette(5);
+                    const auto g = dimensions(t.options);
+                    raster drawing{g.w, g.h, std::vector<uint8_t>(size_t(g.w) * g.h * 4, 255)};
+                    for (int y = 0; y < g.h; ++y)
+                        for (int x = 0; x < g.w; ++x)
+                        {
+                            const auto& c = border(x, y, g) || y > g.h * 3 / 4 ? pal[0] : y > g.h / 2 ? pal[2] : pal[4];
+                            std::copy(c.begin(), c.end(), drawing.rgba.begin() + (size_t(y) * g.w + x) * 4);
+                        }
+                    auto u = prepare_describe(t, "hills");
+                    u.palette = palette_text(pal);
+                    u.composition = drawing;
+                    ai_result made;
+                    made.image = drawing;
+                    const int index = apply_ai_result(t, u, made);
+                    const auto& l = t.layers[size_t(index)];
+                    require(t.cuts.size() == 3 && find_version(l, l.version)->issues == 0,
+                            std::format("Unused colours made {} sheets and {} issues", t.cuts.size(), find_version(l, l.version)->issues).c_str());
+                }
+                {
                     // Offcut's tidy: a 3 px stroke (under Min. width) on an AI
                     // drawing is thickened or merged locally, with no AI.
                     project t;
