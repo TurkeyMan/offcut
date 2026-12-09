@@ -1,5 +1,6 @@
 #pragma once
 #include <array>
+#include <functional>
 #include <optional>
 #include "project.h"
 namespace offcut
@@ -79,6 +80,32 @@ struct tone_map
     int width = 0, height = 0;
     std::vector<uint8_t> indices;  // darkest/front = 0
 };
+// How near each pixel of a picture is: 0 the farthest, 1 the nearest.
+struct depth_field
+{
+    int width = 0, height = 0;
+    std::vector<float> nearness;
+};
+// The app installs one (depth.cpp, a model on this computer); without it,
+// or if it fails, the local split falls back to brightness.
+using depth_estimator = std::function<std::optional<depth_field>(const raster&)>;
+void set_depth_estimator(depth_estimator);
+bool depth_split_available();
+// The picture's own colour regions (superpixels), each given its depth,
+// then grouped into o.layers bands of distance: the nearest band is the
+// front sheet (0), the farthest the backing.
+tone_map depth_tone_map(const raster& picture, const depth_field& depth, const transform_options& o);
+// The two halves, so a picture's regions are found once and banded again
+// for each layer count: each region's pixels (label), median depth and area.
+struct depth_regions
+{
+    int width = 0, height = 0;
+    std::vector<int> label;  // -1: none
+    std::vector<float> depth;
+    std::vector<double> weight;
+};
+depth_regions find_depth_regions(const raster& picture, const depth_field& depth);
+tone_map band_depth_regions(const depth_regions&, int layers);
 // A piece of card worth telling the user (and a model) about: which sheet,
 // where its centre is in working-canvas pixels, and how big it is.
 struct piece_note

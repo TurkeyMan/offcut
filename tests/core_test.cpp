@@ -22,6 +22,10 @@
 #include "prompts.h"
 #include "transform.h"
 #include "versions.h"
+#ifdef OFFCUT_HAS_DEPTH
+#include "depth.h"
+#endif
+#include <chrono>
 using namespace offcut;
 namespace offcut
 {
@@ -1630,6 +1634,49 @@ int main(int argc, char** argv)
         if (argc > 1 && !std::filesystem::create_directory(samples))
             throw std::runtime_error("Sample output folder must be fresh.");
         test_depth_overlap(samples);
+        {
+            // The depth split follows depth, not brightness: light and near on
+            // top, mid in the middle, dark and far at the bottom.
+            const int w = 120, h = 120;
+            raster picture{w, h, std::vector<uint8_t>(size_t(w) * h * 4, 255)};
+            depth_field depth{w, h, std::vector<float>(size_t(w) * h)};
+            for (int y = 0; y < h; ++y)
+                for (int x = 0; x < w; ++x)
+                {
+                    const int band = y * 3 / h;
+                    const uint8_t v = uint8_t(band == 0 ? 230 : band == 1 ? 128 : 20);
+                    std::fill_n(picture.rgba.begin() + (size_t(y) * w + x) * 4, 3, v);
+                    depth.nearness[size_t(y) * w + x] = band == 0 ? .95f : band == 1 ? .5f : .05f;
+                }
+            transform_options o;
+            o.layers = 3;
+            const auto map = depth_tone_map(picture, depth, o);
+            require(map.indices[size_t(10) * w + 60] == 0 && map.indices[size_t(60) * w + 60] == 1 && map.indices[size_t(110) * w + 60] == 2,
+                    "Depth split doesn't put the nearest band in front");
+            require(!depth_split_available(), "A depth estimator is installed before the app asks for one");
+#ifdef OFFCUT_HAS_DEPTH
+            // The real model, beside the test executable: it loads, runs, and how long it takes.
+            if (install_depth_estimator())
+            {
+                transform_options real;
+                layer l;
+                l.image = picture;
+                l.id = 1;
+                const auto start = std::chrono::steady_clock::now();
+                const auto cuts = simplify({l}, real);
+                const auto first = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+                const auto again = std::chrono::steady_clock::now();
+                real.layers = 4;
+                simplify({l}, real);
+                const auto second = std::chrono::duration<double>(std::chrono::steady_clock::now() - again).count();
+                require(cuts.size() == size_t(real.layers + 3) || !cuts.empty(), "Depth split made no sheets");
+                std::cout << std::format("Depth split: first {:.2f} s (model load and estimate), another layer count {:.2f} s.\n", first, second);
+                set_depth_estimator({});
+            }
+            else
+                std::cout << "Depth model not beside the tests: skipped the real estimate.\n";
+#endif
+        }
         {
             require(ai_providers().size() == 5 && find_ai_provider("openai").key_page == "https://platform.openai.com/api-keys" &&
                         find_ai_provider("pollinations").key_page == "https://enter.pollinations.ai/keys",

@@ -1,3 +1,6 @@
+#ifdef OFFCUT_HAS_DEPTH
+#include "depth.h"
+#endif
 #include <cstdio>
 #include <cstdlib>
 #include "app.h"
@@ -15,6 +18,9 @@ int main(int argc, char** argv)
     }
     if (const int result = offcut::director_command(argc, argv); result >= 0)
         return result;
+#ifdef OFFCUT_HAS_DEPTH
+    offcut::install_depth_estimator();  // the local split by depth
+#endif
     offcut::application app(**ui);
     offcut::apply_saved_appearance(**ui);
     // offcut --ai-live <entry|default> <image> <out> [instructions]: one real

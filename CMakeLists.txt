@@ -28,6 +28,44 @@ if(WIN32)
   target_link_libraries(offcut_core PUBLIC winhttp advapi32 bcrypt cabinet ws2_32 shell32 ole32)
 endif()
 target_include_directories(offcut_core PUBLIC src)
+# Depth for the local split (docs/flow.md): ONNX Runtime's prebuilt native
+# library and the Depth Anything V2 Small model (Apache-2.0), fetched at
+# configure time and checked against their published hashes. Without it
+# the split falls back to brightness.
+option(OFFCUT_DEPTH "Split by an estimated depth (ONNX Runtime)" ON)
+if(OFFCUT_DEPTH AND WIN32 AND CMAKE_SIZEOF_VOID_P EQUAL 8)
+  include(FetchContent)
+  FetchContent_Declare(onnxruntime
+    URL https://github.com/microsoft/onnxruntime/releases/download/v1.32.0/onnxruntime-win-x64-1.32.0.zip
+    URL_HASH SHA256=aaa1d04fcf86bd31e84b90bc0cbde80e632bd0720dcc5d8ba05c4fe45c09d127
+    DOWNLOAD_EXTRACT_TIMESTAMP ON)
+  FetchContent_MakeAvailable(onnxruntime)
+  add_library(offcut_onnxruntime SHARED IMPORTED)
+  set_target_properties(offcut_onnxruntime PROPERTIES
+    IMPORTED_LOCATION ${onnxruntime_SOURCE_DIR}/lib/onnxruntime.dll
+    IMPORTED_IMPLIB ${onnxruntime_SOURCE_DIR}/lib/onnxruntime.lib
+    INTERFACE_INCLUDE_DIRECTORIES ${onnxruntime_SOURCE_DIR}/include)
+  set(OFFCUT_DEPTH_MODEL ${CMAKE_BINARY_DIR}/models/depth-anything-v2-small.onnx)
+  if(NOT EXISTS ${OFFCUT_DEPTH_MODEL})
+    message(STATUS "Downloading the depth model (99 MB)")
+    file(DOWNLOAD https://huggingface.co/onnx-community/depth-anything-v2-small/resolve/main/onnx/model.onnx ${OFFCUT_DEPTH_MODEL}
+         EXPECTED_HASH SHA256=afb6a5c28f3b6bf1618c6e43f02073ef9dfdc70e937502d51603e57b0a1df10c SHOW_PROGRESS)
+  endif()
+  add_library(offcut_depth src/depth.cpp)
+  target_link_libraries(offcut_depth PUBLIC offcut_core PRIVATE offcut_onnxruntime)
+  target_compile_definitions(offcut_depth PUBLIC OFFCUT_HAS_DEPTH)
+  # Copies the runtime and the model beside an executable that uses them.
+  function(offcut_depth_files target)
+    target_link_libraries(${target} PRIVATE offcut_depth)
+    add_custom_command(TARGET ${target} POST_BUILD
+      COMMAND ${CMAKE_COMMAND} -E copy_if_different ${onnxruntime_SOURCE_DIR}/lib/onnxruntime.dll $<TARGET_FILE_DIR:${target}>
+      COMMAND ${CMAKE_COMMAND} -E make_directory $<TARGET_FILE_DIR:${target}>/data/models
+      COMMAND ${CMAKE_COMMAND} -E copy_if_different ${OFFCUT_DEPTH_MODEL} $<TARGET_FILE_DIR:${target}>/data/models/)
+  endfunction()
+else()
+  function(offcut_depth_files target)
+  endfunction()
+endif()
 # A development build reads the source tree's prompt files, so wording is
 # tuned without rebuilding.
 target_compile_definitions(offcut_core PRIVATE OFFCUT_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
@@ -40,6 +78,7 @@ if(OFFCUT_BUILD_APP)
   add_subdirectory(rapport)
   add_executable(offcut src/main.cpp src/director_cli.cpp src/app.cpp src/window.cpp src/image_io.cpp src/settings.cpp src/ai_providers_page.cpp src/smoke.cpp src/ai_request.cpp src/window_parts.cpp src/window_canvas.cpp src/window_ai.cpp)
   target_link_libraries(offcut PRIVATE offcut_core rapport::rapport)
+  offcut_depth_files(offcut)
   # The prompt files beside the exe, where an installed Offcut reads them.
   add_custom_command(TARGET offcut POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_CURRENT_SOURCE_DIR}/data/prompts
                                                       $<TARGET_FILE_DIR:offcut>/data/prompts)
@@ -65,5 +104,6 @@ include(CTest)
 if(BUILD_TESTING)
   add_executable(offcut-tests tests/core_test.cpp tests/director_test.cpp tests/local_ops_test.cpp)
   target_link_libraries(offcut-tests PRIVATE offcut_core)
+  offcut_depth_files(offcut-tests)
   add_test(NAME offcut-core COMMAND offcut-tests)
 endif()

@@ -1,4 +1,5 @@
 #include "transform.h"
+#include <mutex>
 #include <algorithm>
 #include <map>
 #include <array>
@@ -684,6 +685,245 @@ std::vector<cut_layer> simplify(const std::vector<source_image>& sources, const 
 }
 namespace
 {
+// -- depth ----------------------------------------------------------------------
+
+struct depth_state
+{
+    std::mutex lock;
+    depth_estimator estimate;
+    // The last few pictures' depth, as regions: moving the layer count, or going back
+    // to a draft, doesn't estimate again.
+    std::vector<std::pair<uint64_t, std::shared_ptr<const depth_regions>>> made;
+};
+depth_state& depth_cache()
+{
+    static depth_state s;
+    return s;
+}
+uint64_t picture_key(const raster& r)
+{
+    uint64_t h = 1469598103934665603ull ^ (uint64_t(r.width) << 32 | uint32_t(r.height));
+    for (const auto b : r.rgba)
+        h = (h ^ b) * 1099511628211ull;
+    return h;
+}
+std::shared_ptr<const depth_regions> picture_depth(const raster& r)
+{
+    auto& c = depth_cache();
+    depth_estimator estimate;
+    const auto key = picture_key(r);
+    {
+        std::scoped_lock hold(c.lock);
+        if (!c.estimate)
+            return nullptr;
+        for (const auto& [k, d] : c.made)
+            if (k == key)
+                return d;
+        estimate = c.estimate;
+    }
+    std::optional<depth_field> d;
+    try
+    {
+        d = estimate(r);
+    }
+    catch (const std::exception&)
+    {
+    }
+    if (!d || d->width <= 0 || d->height <= 0 || d->nearness.size() != size_t(d->width) * d->height)
+        return nullptr;
+    auto made = std::make_shared<const depth_regions>(find_depth_regions(r, *d));
+    std::scoped_lock hold(c.lock);
+    c.made.emplace_back(key, made);
+    if (c.made.size() > 8)
+        c.made.erase(c.made.begin());
+    return made;
+}
+std::array<float, 3> to_lab(const uint8_t* p)
+{
+    const auto lin = [](uint8_t v)
+    {
+        const float c = v / 255.f;
+        return c <= .04045f ? c / 12.92f : std::pow((c + .055f) / 1.055f, 2.4f);
+    };
+    const float r = lin(p[0]), g = lin(p[1]), b = lin(p[2]);
+    const float x = (.4124f * r + .3576f * g + .1805f * b) / .9505f, y = .2126f * r + .7152f * g + .0722f * b, z = (.0193f * r + .1192f * g + .9505f * b) / 1.089f;
+    const auto f = [](float t) { return t > .008856f ? std::cbrt(t) : 7.787f * t + 16.f / 116; };
+    const float fx = f(x), fy = f(y), fz = f(z);
+    return {116 * fy - 16, 500 * (fx - fy), 200 * (fy - fz)};
+}
+}  // namespace
+void set_depth_estimator(depth_estimator e)
+{
+    auto& c = depth_cache();
+    std::scoped_lock hold(c.lock);
+    c.estimate = std::move(e);
+    c.made.clear();
+}
+bool depth_split_available()
+{
+    auto& c = depth_cache();
+    std::scoped_lock hold(c.lock);
+    return bool(c.estimate);
+}
+depth_regions find_depth_regions(const raster& picture, const depth_field& depth)
+{
+    const int w = picture.width, h = picture.height;
+    const size_t count = size_t(w) * h;
+    if (!count || depth.width <= 0 || depth.height <= 0)
+        return {w, h, std::vector<int>(count, -1), {}, {}};
+    // The depth at the picture's size (bilinear).
+    std::vector<float> near(count);
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x)
+        {
+            const float fx = std::clamp((x + .5f) * depth.width / w - .5f, 0.f, float(depth.width - 1));
+            const float fy = std::clamp((y + .5f) * depth.height / h - .5f, 0.f, float(depth.height - 1));
+            const int x0 = int(fx), y0 = int(fy), x1 = std::min(x0 + 1, depth.width - 1), y1 = std::min(y0 + 1, depth.height - 1);
+            const float ax = fx - x0, ay = fy - y0;
+            const auto at = [&](int xx, int yy) { return depth.nearness[size_t(yy) * depth.width + xx]; };
+            near[size_t(y) * w + x] = (at(x0, y0) * (1 - ax) + at(x1, y0) * ax) * (1 - ay) + (at(x0, y1) * (1 - ax) + at(x1, y1) * ax) * ay;
+        }
+    // Superpixels (SLIC): regions of like colour, so the cuts run along the
+    // picture's own edges rather than the depth map's soft ones.
+    std::vector<std::array<float, 3>> lab(count);
+    for (size_t i = 0; i < count; ++i)
+        lab[i] = to_lab(&picture.rgba[i * 4]);
+    const int step = std::max(4, int(std::sqrt(double(count) / 1200)));
+    const float compact = 12.f, spatial = compact * compact / float(step * step);
+    struct centre
+    {
+        float l, a, b, x, y;
+    };
+    std::vector<centre> centres;
+    for (int y = step / 2; y < h; y += step)
+        for (int x = step / 2; x < w; x += step)
+        {
+            const auto& c = lab[size_t(y) * w + x];
+            centres.push_back({c[0], c[1], c[2], float(x), float(y)});
+        }
+    std::vector<int> label(count, -1);
+    std::vector<float> best(count);
+    for (int iteration = 0; iteration < 8; ++iteration)
+    {
+        std::ranges::fill(best, std::numeric_limits<float>::max());
+        for (size_t k = 0; k < centres.size(); ++k)
+        {
+            const auto& c = centres[k];
+            const int x0 = std::max(0, int(c.x) - 2 * step), x1 = std::min(w, int(c.x) + 2 * step);
+            const int y0 = std::max(0, int(c.y) - 2 * step), y1 = std::min(h, int(c.y) + 2 * step);
+            for (int y = y0; y < y1; ++y)
+                for (int x = x0; x < x1; ++x)
+                {
+                    const size_t i = size_t(y) * w + x;
+                    const float dl = lab[i][0] - c.l, da = lab[i][1] - c.a, db = lab[i][2] - c.b, dx = x - c.x, dy = y - c.y;
+                    const float d = dl * dl + da * da + db * db + (dx * dx + dy * dy) * spatial;
+                    if (d < best[i])
+                        best[i] = d, label[i] = int(k);
+                }
+        }
+        std::vector<std::array<double, 6>> sum(centres.size(), {0, 0, 0, 0, 0, 0});
+        for (int y = 0; y < h; ++y)
+            for (int x = 0; x < w; ++x)
+                if (const int k = label[size_t(y) * w + x]; k >= 0)
+                {
+                    auto& s = sum[size_t(k)];
+                    const auto& c = lab[size_t(y) * w + x];
+                    s[0] += c[0], s[1] += c[1], s[2] += c[2], s[3] += x, s[4] += y, s[5] += 1;
+                }
+        for (size_t k = 0; k < centres.size(); ++k)
+            if (const auto& s = sum[k]; s[5] > 0)
+                centres[k] = {float(s[0] / s[5]), float(s[1] / s[5]), float(s[2] / s[5]), float(s[3] / s[5]), float(s[4] / s[5])};
+    }
+    // Each region's depth: its median, so a sliver of something nearer
+    // doesn't pull it forward.
+    std::vector<std::vector<float>> members(centres.size());
+    for (size_t i = 0; i < count; ++i)
+        if (label[i] >= 0)
+            members[size_t(label[i])].push_back(near[i]);
+    std::vector<float> region(centres.size(), 0);
+    std::vector<double> weight(centres.size(), 0);
+    for (size_t k = 0; k < centres.size(); ++k)
+        if (auto& m = members[k]; !m.empty())
+        {
+            std::nth_element(m.begin(), m.begin() + m.size() / 2, m.end());
+            region[k] = m[m.size() / 2];
+            weight[k] = double(m.size());
+        }
+    return {w, h, std::move(label), std::move(region), std::move(weight)};
+}
+tone_map band_depth_regions(const depth_regions& r, int layers)
+{
+    const int w = r.width, h = r.height, n = std::clamp(layers, 1, 255);
+    const size_t count = size_t(w) * h, regions = r.depth.size();
+    tone_map map{w, h, std::vector<uint8_t>(count, 0)};
+    if (!count || n == 1 || r.label.size() != count)
+        return map;
+    const auto& label = r.label;
+    const auto& region = r.depth;
+    const auto& weight = r.weight;
+    // Bands where the scene separates: a 1D k-means of the regions' depths,
+    // weighted by area, started from even quantiles.
+    std::vector<size_t> order(regions);
+    std::iota(order.begin(), order.end(), size_t(0));
+    std::ranges::sort(order, [&](size_t a, size_t b) { return region[a] < region[b]; });
+    double total = 0;
+    for (const auto wt : weight)
+        total += wt;
+    std::vector<double> mean(size_t(n), 0);
+    {
+        double run = 0;
+        int band = 0;
+        for (const auto k : order)
+        {
+            run += weight[k];
+            while (band < n && run >= total * (band + .5) / n)
+                mean[size_t(band++)] = region[k];
+        }
+        for (; band < n; ++band)
+            mean[size_t(band)] = order.empty() ? 0 : region[order.back()];
+    }
+    std::vector<int> band_of(regions, 0);
+    for (int iteration = 0; iteration < 40; ++iteration)
+    {
+        std::vector<double> s(size_t(n), 0), c(size_t(n), 0);
+        for (size_t k = 0; k < regions; ++k)
+        {
+            int nearest = 0;
+            for (int b = 1; b < n; ++b)
+                if (std::abs(region[k] - mean[size_t(b)]) < std::abs(region[k] - mean[size_t(nearest)]))
+                    nearest = b;
+            band_of[k] = nearest;
+            s[size_t(nearest)] += region[k] * weight[k];
+            c[size_t(nearest)] += weight[k];
+        }
+        bool moved = false;
+        for (int b = 0; b < n; ++b)
+            if (c[size_t(b)] > 0)
+            {
+                const double m = s[size_t(b)] / c[size_t(b)];
+                moved |= std::abs(m - mean[size_t(b)]) > 1e-6;
+                mean[size_t(b)] = m;
+            }
+        if (!moved)
+            break;
+    }
+    // Nearest band first: sheet 0 is the front, the farthest the backing.
+    std::vector<int> front_order(static_cast<size_t>(n));
+    std::iota(front_order.begin(), front_order.end(), 0);
+    std::ranges::sort(front_order, [&](int a, int b) { return mean[size_t(a)] > mean[size_t(b)]; });
+    std::vector<uint8_t> index_of(static_cast<size_t>(n));
+    for (int i = 0; i < n; ++i)
+        index_of[size_t(front_order[size_t(i)])] = uint8_t(i);
+    for (size_t i = 0; i < count; ++i)
+        map.indices[i] = label[i] >= 0 ? index_of[size_t(band_of[size_t(label[i])])] : uint8_t(n - 1);
+    return map;
+}
+tone_map depth_tone_map(const raster& picture, const depth_field& depth, const transform_options& o)
+{
+    return band_depth_regions(find_depth_regions(picture, depth), o.layers);
+}
+namespace
+{
 sheet_result simplified(const std::vector<source_image>& sources, const transform_options& o)
 {
     if (std::ranges::none_of(sources, [](const auto& s) { return s.visible && s.image.valid(); }))
@@ -700,6 +940,9 @@ sheet_result simplified(const std::vector<source_image>& sources, const transfor
                 const int sx = std::clamp(x, g.left, g.w - g.right - 1), sy = std::clamp(y, g.top, g.h - g.bottom - 1);
                 std::copy_n(r.rgba.begin() + (size_t(sy) * g.w + sx) * 4, 4, r.rgba.begin() + (size_t(y) * g.w + x) * 4);
             }
+    // By depth where this computer can estimate it; else by brightness.
+    if (const auto regions = picture_depth(r))
+        return build_sheets(band_depth_regions(*regions, o.layers), o);
     const auto gray = luminance(r, o.smoothing);
     tone_map map{r.width, r.height, std::vector<uint8_t>(gray.size())};
     for (size_t i = 0; i < gray.size(); ++i)
