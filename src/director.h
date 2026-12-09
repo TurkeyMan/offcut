@@ -49,4 +49,12 @@ struct director_reply
 // `parent` (never tokens or keys).
 director_reply director_plan(const director_endpoint&, const director_input&, const std::string& parent, const std::atomic_bool* cancel);
 director_reply director_critique(const director_endpoint&, const director_input&, const std::string& parent, const std::atomic_bool* cancel);
+// Describe: four radically different takes on the user's words for a box of
+// `sheets` layers, each with its own layers and colours. Validated (four
+// takes, a layer and a distinct colour per sheet), one repair turn; saved
+// under `parent`. `more`: what the user added on Try again.
+std::vector<scene_take> director_takes(const director_endpoint&, const std::string& description, int sheets, double width_mm, double height_mm,
+                                       const std::string& more, const std::string& parent, const std::atomic_bool* cancel);
+// Parses and checks a takes reply (exposed for tests).
+std::vector<scene_take> validate_director_takes(std::string_view json, int sheets);
 }  // namespace offcut

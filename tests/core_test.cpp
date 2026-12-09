@@ -23,6 +23,7 @@
 #include "transform.h"
 #include "versions.h"
 #include "ai_workflow.h"
+#include "director.h"
 #ifdef OFFCUT_HAS_DEPTH
 #include "depth.h"
 #endif
@@ -1715,6 +1716,29 @@ int main(int argc, char** argv)
                             a.text.contains("the sky or background") && a.text.contains(palette_text(default_palette(5))),
                         ("Describe prompt incomplete: " + a.text).c_str());
                 require(describe_planes(5).size() == 5 && describe_planes(2).size() == 2, "Describe planes don't match the layer count");
+                {
+                    // A planner's takes: four, a layer and a clearly different colour per sheet.
+                    const auto one = [](const char* c2) {
+                        return std::format(R"({{"title":"t","look":"l","layers":[{{"what":"frame","colour":"#102030"}},{{"what":"ship","colour":"{}"}},{{"what":"sky","colour":"#f0f0e0"}}]}})", c2);
+                    };
+                    const auto doc = [&](const char* c2, int n) {
+                        std::string t;
+                        for (int i = 0; i < n; ++i)
+                            t += (i ? "," : "") + one(c2);
+                        return "{\"takes\":[" + t + "]}";
+                    };
+                    const auto takes = validate_director_takes(doc("#c04020", 4), 3);
+                    require(takes.size() == 4 && takes[0].planes.size() == 3 && takes[0].palette[1] == std::array<uint8_t, 3>{0xc0, 0x40, 0x20},
+                            "A planner's takes didn't parse");
+                    rejects([&] { validate_director_takes(doc("#c04020", 3), 3); }, "Three takes accepted");
+                    rejects([&] { validate_director_takes(doc("#c04020", 4), 4); }, "Takes with too few layers accepted");
+                    rejects([&] { validate_director_takes(doc("#142434", 4), 3); }, "Takes with layers too close in colour accepted");
+                    d.options.layers = 3;
+                    const auto planned = prepare_describe_options(d, "pirates", takes);
+                    require(planned.size() == 4 && planned[0].words.planes[1] == "ship" && planned[0].words.palette == takes[0].palette,
+                            "Planned takes didn't reach the uploads");
+                    d.options.layers = 5;
+                }
                 // Four takes, each its own look and palette (a colour per layer).
                 const auto takes = prepare_describe_options(d, "a lighthouse");
                 require(takes.size() == 4, "Describe should offer four takes");

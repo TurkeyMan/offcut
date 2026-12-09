@@ -9,6 +9,7 @@
 #include "ai_json.h"
 #include "ai_workflow.h"
 #include "auto_loop.h"
+#include "director.h"
 #include "director_helpers.h"
 #include "history.h"
 #include "settings.h"
@@ -307,6 +308,24 @@ void editor_window::start_round(choose_round round, uint32_t item, uint32_t vers
         about = "The images named option-1 to option-4 are the four drawings the user was just shown, numbered as they saw them.";
     if (extra)
         about += (about.empty() ? "" : " ") + std::string("The user adds: ") + more;
+    std::vector<raster> shown;
+    if (previous)
+        for (const auto& r : previous->results)
+            shown.push_back(r.image);
+    const auto drawing = *drawer;
+    // Every upload: the drawings just shown (Try again), then the account.
+    const auto finish = [shown, drawing](prepared_ai_upload u)
+    {
+        if (!shown.empty())
+            attach_options(u, shown);
+        choose_ai_account(u, drawing);
+        return std::make_shared<prepared_ai_upload>(std::move(u));
+    };
+    // Takes come from the planning model when there is one: four ideas made
+    // for these words, each with its own layers and colours. Without one,
+    // four built-in looks.
+    const auto* planner = round == choose_round::takes ? planning_account(accounts) : nullptr;
+    const std::optional<director_endpoint> plans = planner ? std::optional(director_endpoint_for(*planner)) : std::nullopt;
     std::vector<std::shared_ptr<prepared_ai_upload>> uploads;
     try
     {
@@ -354,17 +373,7 @@ void editor_window::start_round(choose_round round, uint32_t item, uint32_t vers
             }
         }
         for (auto& u : made)
-        {
-            if (previous)
-            {
-                std::vector<raster> shown;
-                for (const auto& r : previous->results)
-                    shown.push_back(r.image);
-                attach_options(u, shown);
-            }
-            choose_ai_account(u, *drawer);
-            uploads.push_back(std::make_shared<prepared_ai_upload>(std::move(u)));
-        }
+            uploads.push_back(finish(std::move(u)));
     }
     catch (const std::exception& e)
     {
@@ -376,21 +385,51 @@ void editor_window::start_round(choose_round round, uint32_t item, uint32_t vers
     static const char* doing[] = {"Drawing 4 different takes", "Drawing 4 variations of your pick", "Drawing 4 ways to fix it"};
     const std::string what = doing[int(round)];
     with_ai_folder(p,
-                   [this, p, uploads, account, key_of, round, item, version, description, what](std::filesystem::path parent)
+                   [this, p, uploads, account, key_of, round, item, version, description, what, plans, finish, more, about](std::filesystem::path parent)
                    {
                        if (p->busy)
                            return;
                        // Per drawing: its result, or empty when that request failed.
                        auto results = std::make_shared<std::vector<std::optional<ai_result>>>();
+                       auto drawn = std::make_shared<std::vector<std::shared_ptr<prepared_ai_upload>>>(uploads);
                        auto weak = std::weak_ptr<void>(alive_);
                        p->ai_running = true;
                        app_.task(
-                           p, std::format("{} with {} · {}…", what, account.name, uploads.front()->endpoint.model),
-                           [uploads, parent, account, key_of, results](project& r)
+                           p, std::format("{} with {} · {}…", plans ? std::string("Planning 4 takes, then drawing them") : what, account.name, uploads.front()->endpoint.model),
+                           [drawn, parent, account, key_of, results, plans, finish, description, more, about, round](project& r)
                            {
                                std::string key;
                                try
                                {
+                                   r.activity.clear();
+                                   if (round == choose_round::takes && !plans)
+                                       r.activity = "Offcut's own four looks: with a planning model (Settings → AI providers → Plans with), the takes are made for your words. ";
+                                   if (plans)
+                                   {
+                                       // Plan first; if that fails, draw the built-in looks and say so.
+                                       try
+                                       {
+                                           const auto takes = director_takes(*plans, description, r.options.layers, r.options.width_mm, r.options.height_mm,
+                                                                             more, utf8(parent), r.cancel.get());
+                                           auto made = prepare_describe_options(r, description, takes);
+                                           drawn->clear();
+                                           for (auto& u : made)
+                                           {
+                                               if (!about.empty())
+                                                   u.words.look += "\n" + about;
+                                               drawn->push_back(finish(std::move(u)));
+                                           }
+                                       }
+                                       catch (const ai_cancelled&)
+                                       {
+                                           throw;
+                                       }
+                                       catch (const std::exception& e)
+                                       {
+                                           r.activity = std::string("Planning the takes failed, so these are Offcut's own four looks: ") + e.what() + " ";
+                                       }
+                                   }
+                                   const auto& uploads = *drawn;
                                    key = key_of(account);
                                    // Each drawing is its own request, all at once.
                                    std::vector<std::future<ai_result>> pending;
@@ -418,7 +457,7 @@ void editor_window::start_round(choose_round round, uint32_t item, uint32_t vers
                                    const auto made = std::ranges::count_if(*results, [](const auto& x) { return x.has_value(); });
                                    if (!made)
                                        std::rethrow_exception(first);
-                                   r.activity = std::format("{} drawings: pick one on the canvas.", made);
+                                   r.activity += std::format("{} drawings: pick one on the canvas.", made);
                                }
                                catch (const ai_cancelled&)
                                {
@@ -429,7 +468,7 @@ void editor_window::start_round(choose_round round, uint32_t item, uint32_t vers
                                    throw std::runtime_error(account.name + ": " + redact_ai_secret(ai_failure_detail(e), key));
                                }
                            },
-                           [this, weak, p, uploads, results, round, item, version, description](bool success)
+                           [this, weak, p, drawn, results, round, item, version, description](bool success)
                            {
                                if (weak.expired() || !success)
                                    return;
@@ -442,7 +481,7 @@ void editor_window::start_round(choose_round round, uint32_t item, uint32_t vers
                                for (size_t i = 0; i < results->size(); ++i)
                                    if ((*results)[i])
                                    {
-                                       o->uploads.push_back(uploads[i]);
+                                       o->uploads.push_back((*drawn)[i]);
                                        o->results.push_back(std::move(*(*results)[i]));
                                    }
                                if (o->results.empty())

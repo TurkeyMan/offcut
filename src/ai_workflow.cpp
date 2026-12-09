@@ -95,8 +95,22 @@ prepared_ai_upload prepare_describe(const project& p, const std::string& descrip
     out.words.planes = describe_planes(p.options.layers);
     return out;
 }
-std::vector<prepared_ai_upload> prepare_describe_options(const project& p, const std::string& description)
+std::vector<prepared_ai_upload> prepare_describe_options(const project& p, const std::string& description, const std::vector<scene_take>& takes)
 {
+    if (!takes.empty())
+    {
+        std::vector<prepared_ai_upload> out;
+        for (const auto& t : takes)
+        {
+            auto u = prepare_describe(p, description);
+            u.words.look = "This take: " + t.title + ". " + t.look;
+            u.words.planes = t.planes;
+            u.words.palette = t.palette;
+            u.options.layers = int(t.planes.size());
+            out.push_back(std::move(u));
+        }
+        return out;
+    }
     using rgb = std::array<uint8_t, 3>;
     struct look
     {

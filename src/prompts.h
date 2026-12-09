@@ -87,6 +87,14 @@ std::string list_planes(const std::vector<std::string>&, const std::vector<std::
 // also the border) and a pale sky last. The import snaps to them and maps
 // each straight to its sheet, so depth never depends on guessing tones.
 std::vector<std::array<uint8_t, 3>> default_palette(int sheets);
+// One take on a described scene: its idea in a few words, its look (mood,
+// composition), and each layer front to back: what's on it, and its colour.
+struct scene_take
+{
+    std::string title, look;
+    std::vector<std::string> planes;
+    std::vector<std::array<uint8_t, 3>> palette;
+};
 std::string palette_text(const std::vector<std::array<uint8_t, 3>>&);  // "#1e4d2b #c8742a …"
 std::vector<std::array<uint8_t, 3>> parse_palette(std::string_view);      // the reverse; empty when malformed
 std::map<std::string, std::string> prompt_values(const transform_options&, const prompt_words&);
