@@ -573,7 +573,7 @@ void editor_window::start_round(choose_round round, uint32_t item, uint32_t vers
     const auto account = *drawer;
     auto key_of = test_key_ ? test_key_ : std::function<std::string(const ai_account&)>(load_account_key);
     static const char* doing[] = {"Drawing 4 different takes", "Drawing 4 compositions in your style",
-                                  "Refining 4 ways, each checked and redrawn until it's clean"};
+                                  "Refining 4 ways until each is clean"};
     const std::string what = plans ? std::string("Planning 4 takes, then drawing them") : doing[int(round)];
     // The canvas shows what's happening until the four arrive: the pick, if
     // there is one, beside a log of each step with its time.
@@ -839,7 +839,7 @@ void editor_window::pick_option(int i, bool stop)
         w->round = round;
         w->description = description;
         w->waiting = result.image;
-        w->waiting_text = round == choose_round::takes ? "Your style. Drawing 4 compositions in it…" : "Your pick. Checking it, then drawing refinements if the check finds anything…";
+        w->waiting_text = round == choose_round::takes ? "Your style. Drawing 4 compositions in it…" : "Checking your pick…";
         w->built = round != choose_round::takes;
         ++rounds_token_;
         options_ = std::move(w);
@@ -915,6 +915,36 @@ void editor_window::pick_option(int i, bool stop)
         },
         "Use a drawing");
 }
+namespace
+{
+float wrapped(painter& painter, float x, float y, float width, const std::string& text, const text_style& style)
+{
+    const float line_h = painter.measure("Ag", style).h * 1.2f;
+    std::string line;
+    size_t at = 0;
+    while (at <= text.size())
+    {
+        const size_t end = std::min(text.find(' ', at), text.size());
+        const auto word = text.substr(at, end - at);
+        const auto tried = line.empty() ? word : line + " " + word;
+        if (!line.empty() && painter.measure(tried, style).w > width)
+        {
+            painter.text({x, y}, line, style);
+            y += line_h;
+            line = word;
+        }
+        else
+            line = tried;
+        at = end + 1;
+    }
+    if (!line.empty())
+    {
+        painter.text({x, y}, line, style);
+        y += line_h;
+    }
+    return y;
+}
+}  // namespace
 void editor_window::paint_options(painter& painter, size_f size)
 {
     option_rects_.clear();
@@ -924,12 +954,13 @@ void editor_window::paint_options(painter& painter, size_f size)
     painter.rect({0, 0, size.w, size.h}, 0, color{24, 27, 29}, std::nullopt);
     const text_style heading{.fg = color{231, 224, 209}, .bold = true, .size = 18};
     const text_style body{.fg = color{163, 176, 176}};
-    const float top = 76, pad = 16;
+    const float pad = 16, text_w = size.w - 48;
+    float top = 76;
     if (o->working)
     {
         // Drawing: what's happening, step by step, beside the pick if any.
-        painter.text({24, 16}, o->waiting_text, heading);
-        painter.text({24, 46}, "Each drawing takes about a minute; they're drawn at the same time. Esc stops.", body);
+        top = wrapped(painter, 24, wrapped(painter, 24, 16, text_w, o->waiting_text, heading) + 6, text_w,
+                      "Each drawing takes about a minute; they're drawn at the same time. Esc stops.", body) + 12;
         float log_w = size.w - pad * 2;
         if (o->waiting)
         {
@@ -972,8 +1003,8 @@ void editor_window::paint_options(painter& painter, size_f size)
             option_images_.push_back(app_.ui.create_image(small.width, small.height, pixel_format::rgba8, small.rgba.data(), size_t(small.width) * 4));
         }
         const auto& image = *option_images_.front();
-        painter.text({24, 16}, o->waiting_text, heading);
-        painter.text({24, 46}, "Esc stops here and keeps it.", body);
+        top = wrapped(painter, 24, wrapped(painter, 24, 16, text_w, o->waiting_text, heading) + 6, text_w,
+                      "Offcut tidies it, then refines anything left. Esc stops here and keeps it.", body) + 12;
         const auto dst = fit_inside({pad, top, size.w - pad * 2, size.h - top - pad}, float(image.width()), float(image.height()));
         painter.image(image, {0, 0, float(image.width()), float(image.height())}, dst);
         painter.rect({dst.x - 3, dst.y - 3, dst.w + 6, dst.h + 6}, 4, std::nullopt, rap::paint{theme_color::highlight});
@@ -993,11 +1024,10 @@ void editor_window::paint_options(painter& painter, size_f size)
         "Four different takes. Click one to settle the style, then pick a composition in it. Shift+click keeps it and stops. Esc: none of these.",
         "Your style, four ways. Click one; Offcut checks and tidies it, and offers one round of refinements if anything's left. Shift+click keeps it and stops. Esc: none of these.",
         "Four refinements, each checked and redrawn until Offcut's check found nothing left. Click one to keep it. Esc: none of these."};
-    painter.text({24, 16}, heading_text[int(o->round)], heading);
-    painter.text({24, 46},
-                 o->unclean ? "None came out fully clean after three tries each; these are the best. What's left shows red in Layers. Esc: none of these."
-                            : body_text[int(o->round)],
-                 body);
+    top = wrapped(painter, 24, wrapped(painter, 24, 16, text_w, heading_text[int(o->round)], heading) + 6, text_w,
+                  o->unclean ? "None came out fully clean after three tries each; these are the best. What's left shows red in Layers. Esc: none of these."
+                             : body_text[int(o->round)],
+                  body) + 4;
     const int n = int(option_images_.size());
     const int columns = n > 1 ? 2 : 1, rows = (n + columns - 1) / columns;
     const float cw = (size.w - pad * (columns + 1)) / columns, ch = (size.h - top - pad * (rows + 1)) / rows;

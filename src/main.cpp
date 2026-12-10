@@ -120,11 +120,14 @@ int main(int argc, char** argv)
             return 1;
         }
     }
-    auto& window = app.open();
     std::vector<std::string> paths;
     for (int i = 1; i < argc; ++i)
         paths.emplace_back(argv[i]);
-    if (!paths.empty())
+    // A project file (.offcut) opens as the project; images start a new one.
+    const bool project_file = paths.size() == 1 && paths.front().ends_with(".offcut");
+    auto& window = project_file ? app.open(std::make_shared<offcut::project>(offcut::load_project(offcut::from_utf8(paths.front())))) : app.open();
+    auto* opened = &window;
+    if (!project_file && !paths.empty())
         window.load_paths(std::move(paths), true);
     rap::subscription snapshot;
     // OFFCUT_SETTINGS_PAGE=general|ai-providers opens Settings at that
@@ -150,7 +153,13 @@ int main(int argc, char** argv)
                                     }
                                     if (settings && ++ticks < 6)
                                         return;
-                                    (*ui)->save_snapshot(settings ? *settings : window.native(), path);
+                                    // OFFCUT_STAGE=sheets: the snapshot shows that stage.
+                                    if (const char* stage = std::getenv("OFFCUT_STAGE"); stage && std::string_view(stage) == "sheets" && ++ticks < 3)
+                                    {
+                                        opened->set_stage(offcut::work_step::sheets);
+                                        return;
+                                    }
+                                    (*ui)->save_snapshot(settings ? *settings : opened->native(), path);
                                     (*ui)->quit();
                                 });
     return (*ui)->run();

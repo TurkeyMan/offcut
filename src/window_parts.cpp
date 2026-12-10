@@ -621,6 +621,11 @@ void editor_window::sync_lists()
     if (!p)
         return;
     syncing_ = true;
+    if (std::exchange(refill_lists_, false))
+    {
+        layer_rows_->shown = nullptr;
+        sheet_rows_->shown = nullptr;
+    }
     // Sheets: thumbnails and floating pieces follow the sheets' contents.
     uint64_t key = 1469598103934665603ull ^ p->cuts.size();
     for (const auto& c : p->cuts)

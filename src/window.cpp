@@ -220,7 +220,7 @@ void editor_window::build()
                     {"box", L::hbox{L::label{"Your frame to scale: the card that fits inside it, and its margin all round."}}},
                     {"layers", L::hbox{L::label{"Your picture split into layers of card. Click a layer on the right to light it up here."}}},
                     {"templates", L::hbox{L::label{"What you'll print or cut, sheet by sheet."}}},
-                    {"sheets", L::hbox{L::label{"Select a sheet to highlight it in the stack. Floating pieces show in red."}}},
+                    {"sheets", L::hbox{L::label{"Your card sheets, front to back. Select one to see it in the stack (floating pieces show red). When they look right: Next: Templates, bottom right."}}},
                 }
                     .bind(tool_options_),
                 L::spacer{},
@@ -928,6 +928,9 @@ void editor_window::set_stage(work_step s)
         p->view = p->cuts.empty() ? view_mode::original : view_mode::assembled;
     else if (p->view == view_mode::original)
         p->view = view_mode::assembled;
+    // A list filled while its stage was hidden can show no rows: the stage
+    // opening fills it again from scratch.
+    refill_lists_ = true;
     refresh();
 }
 void editor_window::set_view(view_mode mode)
