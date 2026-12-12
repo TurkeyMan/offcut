@@ -67,8 +67,11 @@ else()
   endfunction()
 endif()
 # A development build reads the source tree's prompt files, so wording is
-# tuned without rebuilding.
-target_compile_definitions(offcut_core PRIVATE OFFCUT_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+# tuned without rebuilding. A packaged build reads only its own copies.
+option(OFFCUT_PACKAGE "Build for the installer (no source-tree lookups)" OFF)
+if(NOT OFFCUT_PACKAGE)
+  target_compile_definitions(offcut_core PRIVATE OFFCUT_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+endif()
 if(OFFCUT_BUILD_APP)
   set(RAPPORT_STATIC ON CACHE BOOL "" FORCE)
   set(RAPPORT_EXAMPLES OFF CACHE BOOL "" FORCE)
@@ -100,6 +103,24 @@ if(OFFCUT_BUILD_APP)
     endif()
   endif()
 endif()
+# What the installer ships, one folder, as the exe finds its files beside it:
+#   cmake --install build --config Release --component offcut --prefix stage
+# (the component leaves out Rapport's developer files).
+if(OFFCUT_BUILD_APP)
+  install(TARGETS offcut RUNTIME DESTINATION . COMPONENT offcut)
+  install(DIRECTORY data/prompts DESTINATION data COMPONENT offcut)
+  if(TARGET offcut_depth)
+    install(FILES ${onnxruntime_SOURCE_DIR}/lib/onnxruntime.dll DESTINATION . COMPONENT offcut)
+    install(FILES ${OFFCUT_DEPTH_MODEL} DESTINATION data/models COMPONENT offcut)
+    # ONNX Runtime needs the Visual C++ runtime; Offcut itself links it
+    # statically. Shipped beside the exe (app-local), so nothing else to install.
+    set(CMAKE_INSTALL_SYSTEM_RUNTIME_DESTINATION .)
+    set(CMAKE_INSTALL_SYSTEM_RUNTIME_COMPONENT offcut)
+    set(CMAKE_INSTALL_UCRT_LIBRARIES OFF)
+    include(InstallRequiredSystemLibraries)
+  endif()
+endif()
+file(WRITE ${CMAKE_BINARY_DIR}/version.txt ${PROJECT_VERSION})
 include(CTest)
 if(BUILD_TESTING)
   add_executable(offcut-tests tests/core_test.cpp tests/director_test.cpp tests/local_ops_test.cpp)
