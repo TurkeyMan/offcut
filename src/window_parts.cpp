@@ -395,6 +395,25 @@ void editor_window::depth_chosen()
         p->view = view_mode::assembled;
     update_preview();
 }
+// The list on the page just shown, filled again from scratch: rows a list
+// got while its page was hidden can be there (clickable) but undrawn.
+// Lists on hidden pages are left alone.
+void editor_window::refill_list(work_step stage)
+{
+    if (stage == work_step::layers)
+    {
+        depth_rows_->shown = nullptr;
+        sync_layers_page();
+        return;
+    }
+    if (stage == work_step::picture)
+        layer_rows_->shown = nullptr;
+    else if (stage == work_step::sheets)
+        sheet_rows_->shown = nullptr;
+    else
+        return;
+    sync_lists();
+}
 void editor_window::sync_layers_page()
 {
     auto p = current();
@@ -621,11 +640,6 @@ void editor_window::sync_lists()
     if (!p)
         return;
     syncing_ = true;
-    if (std::exchange(refill_lists_, false))
-    {
-        layer_rows_->shown = nullptr;
-        sheet_rows_->shown = nullptr;
-    }
     // Sheets: thumbnails and floating pieces follow the sheets' contents.
     uint64_t key = 1469598103934665603ull ^ p->cuts.size();
     for (const auto& c : p->cuts)

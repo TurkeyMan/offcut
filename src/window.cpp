@@ -1138,8 +1138,7 @@ void editor_window::sync_tool_row()
     if (shown_page_ != int(stage))
     {
         shown_page_ = int(stage);
-        refill_lists_ = true;
-        sync_lists();
+        refill_list(stage);
     }
     std::string title;
     switch (stage)
