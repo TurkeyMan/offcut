@@ -249,6 +249,7 @@ private:
     rap::menu drafts_menu();
     std::unique_ptr<sheet_model> sheet_rows_;
     bool refill_lists_ = false;  // a stage opened: its list is filled again from scratch
+    int shown_page_ = -1;        // the right panel's page last shown
     rap::stack *panel_ = nullptr, *properties_ = nullptr, *tool_options_ = nullptr;
     // The bottom bar's two pages: "guidance" and "review" (the review bar,
     // for the AI loop, is a placeholder until that work lands).

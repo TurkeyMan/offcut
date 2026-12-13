@@ -930,7 +930,6 @@ void editor_window::set_stage(work_step s)
         p->view = view_mode::assembled;
     // A list filled while its stage was hidden can show no rows: the stage
     // opening fills it again from scratch.
-    refill_lists_ = true;
     refresh();
 }
 void editor_window::set_view(view_mode mode)
@@ -1133,6 +1132,15 @@ void editor_window::sync_tool_row()
     // The open stage's page (docs/ui-rework.md).
     static constexpr const char* pages[work_steps] = {"box", "picture", "layers", "sheets", "templates"};
     panel_->show(pages[int(stage)]);
+    // A list whose rows were set while its page was hidden can show none,
+    // though they're there to click: the page now showing gets its list
+    // filled again, visible.
+    if (shown_page_ != int(stage))
+    {
+        shown_page_ = int(stage);
+        refill_lists_ = true;
+        sync_lists();
+    }
     std::string title;
     switch (stage)
     {
