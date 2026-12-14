@@ -1134,11 +1134,21 @@ void editor_window::sync_tool_row()
     panel_->show(pages[int(stage)]);
     // A list whose rows were set while its page was hidden can show none,
     // though they're there to click: the page now showing gets its list
-    // filled again, visible.
+    // filled again, visible. After the layout the show set off, too: that
+    // layout can come later (posted), and the page is then painted whole,
+    // which clears the list's own pending repaint, so a refill made now,
+    // before it, is lost (which list showed empty depended on which page's
+    // layout ran at once).
     if (shown_page_ != int(stage))
     {
         shown_page_ = int(stage);
         refill_list(stage);
+        app_.ui.post(
+            [this, weak = std::weak_ptr<void>(alive_), stage]
+            {
+                if (!weak.expired() && shown_page_ == int(stage))
+                    refill_list(stage);
+            });
     }
     std::string title;
     switch (stage)
