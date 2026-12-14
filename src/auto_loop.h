@@ -150,6 +150,19 @@ raster mark_problems(const raster& drawing, const validation&, int canvas_w, int
 // at most `passes`. Returns how many versions it added; `said` gets what
 // was done, in words.
 int tidy_locally(project&, uint32_t item, int passes = 2, std::string* said = nullptr);
+// Describe's check of a picked drawing: the director judges it (depth,
+// show-throughs, likeness) with Offcut's numbered marks, before anything is
+// tidied or redrawn. Its local ops are applied as a "Director's fix" version.
+struct pick_review
+{
+    std::string verdict;      // pass | fix_local | refine | replan; empty: not reviewed
+    std::string explain;      // one sentence for the user
+    std::string instruction;  // refine: what to redraw, in scene words
+    std::string where;        // the places it marked, in words
+    int fixed = 0;            // local ops applied
+};
+pick_review review_pick(project&, uint32_t item, const auto_roles::director_call& critique, const std::string& plan,
+                        const std::filesystem::path& parent, const std::atomic_bool* cancel);
 // The picture the sheets show front to back, each in its palette colour: the
 // version as the import snapped it, at the frame's working size (what
 // apply_local_ops takes).

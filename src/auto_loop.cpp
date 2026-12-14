@@ -592,6 +592,97 @@ raster auto_overlay(const std::vector<cut_layer>& cuts, const validation& v)
     paint(v.thin, {165, 82, 0});
     return image;
 }
+namespace
+{
+// A local edit of the item's current version (`image`, in its palette) as a
+// new version on top of it, rebuilt and checked.
+void add_local_version(project& p, uint32_t item, const item_version& from, raster image, const std::string& task, const std::string& explanation)
+{
+    item_version made;
+    made.parent = from.id;
+    made.image = std::move(image);
+    made.task = task;
+    made.palette = from.palette;
+    made.run = from.run;
+    made.round = from.round;
+    made.style = from.style;
+    made.notes = from.notes;
+    made.created = now_iso();
+    made.explanation = explanation;
+    const auto id = add_version(item_of(p, item), std::move(made));
+    const auto checked = rebuild_sheets(p);
+    auto* t = find_version(item_of(p, item), id);
+    t->issues = checked.count();
+    t->findings = describe_findings(checked, p.options);
+    t->measurements = measurements_json(checked, p.options);
+    t->score = auto_round_score(t->measurements);
+}
+}  // namespace
+pick_review review_pick(project& p, uint32_t item, const auto_roles::director_call& critique, const std::string& plan,
+                        const std::filesystem::path& parent, const std::atomic_bool* cancel)
+{
+    pick_review out;
+    const auto found = rebuild_sheets(p);
+    const auto& l = item_of(p, item);
+    const auto* v = find_version(l, l.version);
+    if (!v)
+        return out;
+    const auto palette = parse_palette(v->palette);
+    director_input in;
+    in.style = p.ai_style;
+    in.notes = ai_notes(p);
+    in.sheets = palette.empty() ? p.options.layers : int(palette.size());
+    in.frame_width_mm = p.options.width_mm;
+    in.frame_height_mm = p.options.height_mm;
+    in.min_width_mm = p.options.bridge_mm;
+    in.border_widths_mm = borders(p.options);
+    in.layer_gap_mm = p.options.layer_gap_mm;
+    in.plan = plan;
+    in.measurements = v->measurements;
+    in.findings = v->findings;
+    std::optional<ai_image> marked;
+    if (const auto overlay = auto_overlay(p.cuts, found); overlay.valid())
+        marked = ai_image{"issues.png", upload_png(overlay)};
+    in.images = director_image_order(true, {"drawing.png", upload_png(v->image)}, {}, std::move(marked));
+    const auto reply = critique(in, parent, cancel);
+    cancelled(cancel);
+    auto* judged = find_version(item_of(p, item), l.version);
+    judged->verdict = reply.json;
+    judged->explanation = reply.explanation;
+    add_usage(judged->director, usage_of(reply));
+    const auto verdict = read_verdict(reply.json);
+    out.verdict = verdict.kind;
+    out.explain = !verdict.explain.empty() ? verdict.explain : reply.explanation;
+    out.instruction = verdict.instruction;
+    if (!verdict.marks.empty())
+        out.where = describe_marks(judged->measurements, verdict.marks);
+    // Its local ops (show-throughs, push-backs, merges…), on the picture as the
+    // measurements saw it.
+    if (verdict.ops != "[]" && !palette.empty())
+    {
+        local_ops_input ops;
+        ops.palette = palette;
+        ops.options = p.options;
+        ops.options.layers = int(palette.size());
+        ops.image = snapped_picture(p.cuts, palette);
+        ops.measurements = judged->measurements;
+        ops.ops = verdict.ops;
+        try
+        {
+            const auto result = apply_local_ops(ops);
+            if (!result.applied.empty() && result.image.valid())
+            {
+                out.fixed = int(result.applied.size());
+                add_local_version(p, item, *judged, result.image, "Director's fix", out.explain);
+            }
+        }
+        catch (const std::exception&)
+        {
+            // Ops it couldn't apply: what's left is tidied or refined.
+        }
+    }
+    return out;
+}
 int tidy_locally(project& p, uint32_t item, int passes, std::string* said)
 {
     int added = 0;
@@ -630,28 +721,12 @@ int tidy_locally(project& p, uint32_t item, int passes, std::string* said)
         const auto result = apply_local_ops(in);
         if (result.applied.empty() || !result.image.valid())
             break;
-        item_version tidy;
-        tidy.parent = v->id;
-        tidy.image = result.image;
-        tidy.task = "Offcut's tidy";
-        tidy.palette = v->palette;
-        tidy.run = v->run;
-        tidy.round = v->round;
-        tidy.style = v->style;
-        tidy.notes = v->notes;
-        tidy.created = now_iso();
-        tidy.explanation = std::format("Offcut {} {} {}, no AI.", pass ? "merged" : "tidied", result.applied.size(),
-                                       result.applied.size() == 1 ? "piece" : "pieces");
-        const auto id_added = add_version(l, std::move(tidy));
-        const auto checked = rebuild_sheets(p);
-        auto* t = find_version(item_of(p, item), id_added);
-        t->issues = checked.count();
-        t->findings = describe_findings(checked, p.options);
-        t->measurements = measurements_json(checked, p.options);
-        t->score = auto_round_score(t->measurements);
+        const auto explanation = std::format("Offcut {} {} {}, no AI.", pass ? "merged" : "tidied", result.applied.size(),
+                                             result.applied.size() == 1 ? "piece" : "pieces");
+        add_local_version(p, item, *v, result.image, "Offcut's tidy", explanation);
         ++added;
         if (said)
-            *said += (said->empty() ? "" : " ") + t->explanation;
+            *said += (said->empty() ? "" : " ") + explanation;
     }
     return added;
 }

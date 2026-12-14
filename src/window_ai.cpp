@@ -393,6 +393,7 @@ struct editor_window::describe_options
     std::shared_ptr<round_log> log;
     bool built = false;    // a pick is already in the project (a composition or fix)
     bool unclean = false;  // refinements: none came out clean; these are the best
+    std::string instruction;  // refinements: the director's, what they carry out
 };
 namespace
 {
@@ -418,7 +419,7 @@ void editor_window::describe_scene()
     end_rounds({});
     start_round(choose_round::takes, 0, 0, {});
 }
-void editor_window::start_round(choose_round round, uint32_t item, uint32_t version, const std::string& more)
+void editor_window::start_round(choose_round round, uint32_t item, uint32_t version, const std::string& more, const std::string& said)
 {
     // Whatever stops this round from starting also ends the wait for it.
     const auto give_up = [this](const std::string& why)
@@ -455,6 +456,8 @@ void editor_window::start_round(choose_round round, uint32_t item, uint32_t vers
     // Drawing this round again (Try again): what was just shown is passed on.
     const auto previous = options_ && options_->round == round && !options_->waiting ? options_ : nullptr;
     const int tries = previous ? previous->tries + 1 : 0;
+    // Refinements carry out the director's instruction, on Try again too.
+    const std::string instruction = !said.empty() ? said : previous ? previous->instruction : std::string();
     // Nothing written: surprise me, four completely different scenes.
     auto description = previous ? previous->description : describe_text_->text();
     if (description.find_first_not_of(" \t\r\n") == std::string::npos)
@@ -532,22 +535,35 @@ void editor_window::start_round(choose_round round, uint32_t item, uint32_t vers
                 throw std::runtime_error("The drawing these build on was removed.");
             // Every refinement resolves every problem the check found, each
             // its own way; the drawing goes with the problems circled, so all
-            // four work on the same places.
+            // four work on the same places. With the director's instruction,
+            // all four carry it out, each its own way.
             static const char* approach[][2] = {
                 {"Thicken and join", "thicken each circled thin part to at least the minimum width, and join each loose piece to a neighbour of its own colour"},
                 {"Simplify", "simplify: merge the circled small details into the larger shapes beside them, or leave them out"},
                 {"Reshape", "reshape each circled piece so it is wider and rests on the ground, the frame or a larger shape of its colour"},
                 {"Bolder shapes", "redraw the circled areas with fewer, bolder shapes in the same colours, keeping what they show"},
             };
+            static const char* carry_out[][2] = {
+                {"Faithful", "change as little as possible to do it"},
+                {"Simplify", "do it by simplifying: merge small details into the larger shapes beside them"},
+                {"Reshape", "do it by reshaping the pieces involved, so each rests on the ground, the frame or a larger shape of its colour"},
+                {"Bolder shapes", "do it with fewer, bolder shapes in the same colours, keeping what they show"},
+            };
             const auto g = dimensions(p->options);
             const auto marked = mark_problems(v->image, validate_sheets(p->cuts, p->options, {}), g.w, g.h);
             for (int i = 0; i < 4; ++i)
             {
-                std::string direction = std::format(
-                    "Refinement \"{}\": resolve every problem below; {}. problems.png is this same drawing with each problem circled in "
-                    "magenta (the circles only point; never draw them). Change only the circled places; keep everything else exactly as it "
-                    "is.",
-                    approach[i][0], approach[i][1]);
+                std::string direction =
+                    instruction.empty()
+                        ? std::format("Refinement \"{}\": resolve every problem below; {}. problems.png is this same drawing with each problem circled in "
+                                      "magenta (the circles only point; never draw them). Change only the circled places; keep everything else exactly "
+                                      "as it is.",
+                                      approach[i][0], approach[i][1])
+                        : std::format("Refinement \"{}\": {}\nCarry this out this way: {}. problems.png is this same drawing with the places Offcut "
+                                      "found circled in magenta (the circles only point; never draw them). Change only what this asks and the circled "
+                                      "places; keep everything else exactly as it is: the layering, the cut-outs that show deeper layers, and the "
+                                      "details that make the picture.",
+                                      carry_out[i][0], instruction, carry_out[i][1]);
                 if (!about.empty())
                     direction += "\n" + about;
                 directions.push_back(direction);
@@ -598,7 +614,7 @@ void editor_window::start_round(choose_round round, uint32_t item, uint32_t vers
     const int token = rounds_token_;
     with_ai_folder(p,
                    [this, p, uploads, account, key_of, round, item, version, description, what, plans, finish, more, shown_words, tries,
-                    token, log, directions, drawing](std::filesystem::path parent)
+                    token, log, directions, drawing, instruction](std::filesystem::path parent)
                    {
                        if (token != rounds_token_)
                            return;
@@ -729,7 +745,7 @@ void editor_window::start_round(choose_round round, uint32_t item, uint32_t vers
                                    throw std::runtime_error(account.name + ": " + redact_ai_secret(ai_failure_detail(e), key));
                                }
                            },
-                           [this, weak, p, drawn, results, round, item, version, description, tries, token, left](bool success)
+                           [this, weak, p, drawn, results, round, item, version, description, tries, token, left, instruction](bool success)
                            {
                                if (weak.expired() || token != rounds_token_)
                                    return;  // stopped meanwhile: the drawings stay in the AI requests folder
@@ -741,6 +757,7 @@ void editor_window::start_round(choose_round round, uint32_t item, uint32_t vers
                                o->version = version;
                                o->description = description;
                                o->tries = tries;
+                               o->instruction = instruction;
                                // Refinements: only the clean ones, if any came out clean.
                                const bool any_clean = round == choose_round::fixes &&
                                                       std::ranges::any_of(std::views::iota(size_t(0), results->size()),
@@ -861,13 +878,35 @@ void editor_window::pick_option(int i, bool stop)
     {
         uint32_t item = 0, version = 0;
         int issues = 0;
+        std::string instruction;  // the director's, for the refinements
+        std::string verdict;
     };
     auto out = std::make_shared<kept>();
     auto weak = std::weak_ptr<void>(alive_);
     const int token = rounds_token_;
+    // A composition that Offcut finds problems in goes to the director first
+    // (the planning model): it sees the picture as layers, so it tells a
+    // show-through window from a loose piece, fixes what it can here, and
+    // says what a redraw has to change. Without one, Offcut's own tidy.
+    std::optional<director_endpoint> reviewer;
+    std::filesystem::path folder;
+    if (round == choose_round::compositions && !stop)
+        try
+        {
+            if (const auto* planner = planning_account(ai_accounts_now()))
+                if (const auto f = ai_folder(*p))
+                {
+                    reviewer = director_endpoint_for(*planner);
+                    folder = *f;
+                }
+        }
+        catch (const std::exception&)
+        {
+        }
+    const std::string plan = chosen_style_ ? "The style the user chose for this picture: " + chosen_style_->words.look : std::string();
     app_.task(
-        p, stop ? "Making the layers from your pick…" : "Checking your pick…",
-        [upload, result, description, out](project& r)
+        p, stop ? "Making the layers from your pick…" : reviewer ? "Reviewing your pick…" : "Checking your pick…",
+        [upload, result, description, out, reviewer, folder, plan](project& r)
         {
             const auto before = r.step;
             const bool new_item = !upload->item;
@@ -875,18 +914,48 @@ void editor_window::pick_option(int i, bool stop)
             auto& l = r.layers[size_t(index)];
             if (new_item)
                 l.notes = description;
-            // Offcut tidies the geometry itself first (thin parts, loose
-            // pieces); only what that can't settle goes to the AI.
             const auto id = l.id;
             std::string said;
-            if (const auto* v = find_version(l, l.version); v && v->issues > 0)
+            const auto issues = [&]
+            {
+                const auto& it = r.layers[size_t(r.find_layer(id))];
+                const auto* v = find_version(it, it.version);
+                return v ? std::max(0, v->issues) : 0;
+            };
+            if (reviewer && issues() > 0)
+            {
+                try
+                {
+                    std::error_code ec;
+                    std::filesystem::create_directories(folder, ec);
+                    const auto review = review_pick(
+                        r, id, [&](const director_input& in, const std::filesystem::path& parent, const std::atomic_bool* cancel)
+                        { return director_critique(*reviewer, in, utf8(parent), cancel); }, plan, folder, r.cancel.get());
+                    out->verdict = review.verdict;
+                    said = review.explain;
+                    if (review.verdict == "refine" || review.verdict == "replan")
+                        out->instruction = !review.instruction.empty() ? review.instruction : review.explain + " Keep everything else as it is.";
+                    if (!review.where.empty() && !out->instruction.empty())
+                        out->instruction += " The places: " + review.where + ".";
+                }
+                catch (const ai_cancelled&)
+                {
+                    throw;
+                }
+                catch (const std::exception& e)
+                {
+                    said = std::string("The director's review failed, so Offcut checked it alone: ") + e.what();
+                }
+            }
+            // Offcut tidies the geometry itself (thin parts, loose pieces),
+            // unless the director asked for a redraw: then the redraw settles it.
+            if (out->instruction.empty() && issues() > 0)
                 tidy_locally(r, id, 2, &said);
             auto& kept_item = r.layers[size_t(r.find_layer(id))];
             r.step = before;
             out->item = id;
             out->version = kept_item.version;
-            const auto* v = find_version(kept_item, kept_item.version);
-            out->issues = v ? std::max(0, v->issues) : 0;
+            out->issues = issues();
             if (!said.empty())
                 r.activity = said + (out->issues ? std::format(" {} still to refine.", out->issues) : " Nothing left to refine.");
         },
@@ -904,7 +973,7 @@ void editor_window::pick_option(int i, bool stop)
             }
             // One refinement round: after it, Layers, saying what's left.
             if (out->issues && round != choose_round::fixes)
-                start_round(choose_round::fixes, out->item, out->version, {});
+                start_round(choose_round::fixes, out->item, out->version, {}, out->instruction);
             else
             {
                 end_rounds(out->issues ? std::format("Done. {} {} left for you to look at in Layers (marked red).", out->issues,

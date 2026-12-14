@@ -1835,6 +1835,49 @@ int main(int argc, char** argv)
                     require(before > 0 && added >= 1 && after < before && !said.empty(),
                             std::format("Offcut's tidy didn't help: {} issues before, {} after, {} versions", before, after, added).c_str());
                 }
+                {
+                    // The director's review of a pick: it sees the drawing and the
+                    // numbered marks, and its local ops are applied here: a 3 px
+                    // stroke (under Min. width) is thickened.
+                    project t;
+                    t.options.layers = 3;
+                    const auto pal = default_palette(3);
+                    const auto g = dimensions(t.options);
+                    raster drawing{g.w, g.h, std::vector<uint8_t>(size_t(g.w) * g.h * 4, 255)};
+                    for (int y = 0; y < g.h; ++y)
+                        for (int x = 0; x < g.w; ++x)
+                        {
+                            const auto& c = border(x, y, g) ? pal[0] : (x >= g.w / 2 && x < g.w / 2 + 3) ? pal[1] : pal[2];
+                            std::copy(c.begin(), c.end(), drawing.rgba.begin() + (size_t(y) * g.w + x) * 4);
+                        }
+                    auto u = prepare_describe(t, "a stroke");
+                    u.palette = palette_text(pal);
+                    u.composition = drawing;
+                    ai_result made;
+                    made.image = drawing;
+                    const int index = apply_ai_result(t, u, made);
+                    const auto item = t.layers[size_t(index)].id;
+                    const int before = find_version(t.layers[size_t(index)], t.layers[size_t(index)].version)->issues;
+                    size_t images = 0;
+                    std::string seen;
+                    const auto critic = [&](const director_input& in, const std::filesystem::path&, const std::atomic_bool*)
+                    {
+                        images = in.images.size();
+                        seen = in.measurements;
+                        director_reply r;
+                        r.json = R"({"verdict":"fix_local","explain":"The stroke is too thin to cut; it is widened.","local_ops":[{"op":"thicken","target":"m1","sheet":null,"colour":null,"count":null,"width_mm":3}],"refine":null,"plan_patch":[]})";
+                        r.explanation = "The stroke is too thin to cut; it is widened.";
+                        return r;
+                    };
+                    const auto review = review_pick(t, item, critic, "a plain test", std::filesystem::temp_directory_path(), nullptr);
+                    const auto& l = t.layers[size_t(t.find_layer(item))];
+                    const auto* v = find_version(l, l.version);
+                    require(before > 0 && images == 2 && !seen.empty() && review.verdict == "fix_local" && review.fixed >= 1 &&
+                                v->task == "Director's fix" && v->issues < before && review.instruction.empty(),
+                            std::format("The director's review wasn't applied: {} issues before, {} after, {} ops, task {}, {} sheets, {}", before,
+                                        v->issues, review.fixed, v->task, t.cuts.size(), v->findings)
+                                .c_str());
+                }
                 // Four takes, each its own look and palette (a colour per layer).
                 const auto takes = prepare_describe_options(d, "a lighthouse");
                 require(takes.size() == 4, "Describe should offer four takes");

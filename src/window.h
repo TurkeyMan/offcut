@@ -202,7 +202,8 @@ private:
     rap::widget* chooser_bar_ = nullptr;
     rap::label* chooser_title_ = nullptr;
     rap::entry* chooser_more_ = nullptr;
-    void start_round(choose_round, uint32_t item, uint32_t version, const std::string& more);
+    // Fixes: `instruction` is the director's (what to redraw), when it gave one.
+    void start_round(choose_round, uint32_t item, uint32_t version, const std::string& more, const std::string& instruction = {});
     void try_round_again();
     void end_rounds(const std::string& why);
     void escape_rounds();  // Esc over the drawings
