@@ -1742,7 +1742,10 @@ sheet_result make_sheets(const std::vector<layer>& layers, const transform_optio
         sheet_result out{std::move(imported.layers), std::move(imported.removed_per_layer), std::move(imported.removed)};
         out.moved_back = imported.moved_back;
         out.method = "from the AI drawing's colours";
-        out.tones_found = imported.tones_found;
+        // Snapped to its own palette, the drawing's colours are its sheets:
+        // there is no count to check (the counter merges close shades, so it
+        // would report a colour missing that's there).
+        out.tones_found = palette.empty() ? imported.tones_found : 0;
         out.tones_wanted = palette.empty() ? o.layers : int(palette.size());
         return said_moved(std::move(out));
     }

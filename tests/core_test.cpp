@@ -1759,6 +1759,30 @@ int main(int argc, char** argv)
                     }
                 }
                 {
+                    // Two close shades in a drawing's own palette are two
+                    // sheets, never "a colour missing".
+                    project t;
+                    t.options.layers = 4;
+                    const std::vector<std::array<uint8_t, 3>> pal{{60, 40, 70}, {200, 150, 150}, {225, 175, 170}, {245, 228, 215}};
+                    const auto g = dimensions(t.options);
+                    raster drawing{g.w, g.h, std::vector<uint8_t>(size_t(g.w) * g.h * 4, 255)};
+                    for (int y = 0; y < g.h; ++y)
+                        for (int x = 0; x < g.w; ++x)
+                        {
+                            const auto& c = border(x, y, g) || y > g.h * 3 / 4 ? pal[0] : y > g.h / 2 ? pal[1] : y > g.h / 4 ? pal[2] : pal[3];
+                            std::copy(c.begin(), c.end(), drawing.rgba.begin() + (size_t(y) * g.w + x) * 4);
+                        }
+                    auto u = prepare_describe(t, "dusk");
+                    u.palette = palette_text(pal);
+                    u.composition = drawing;
+                    ai_result made;
+                    made.image = drawing;
+                    const int index = apply_ai_result(t, u, made);
+                    const auto* v = find_version(t.layers[size_t(index)], t.layers[size_t(index)].version);
+                    require(t.cuts.size() == 4 && v->issues == 0 && !v->findings.contains("distinct"),
+                            std::format("Close palette shades: {} sheets, {} issues: {}", t.cuts.size(), v->issues, v->findings).c_str());
+                }
+                {
                     // A drawing using 3 of its 5 colours makes 3 sheets, and
                     // that isn't a problem to refine.
                     project t;
