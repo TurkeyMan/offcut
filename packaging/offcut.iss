@@ -2,8 +2,14 @@
 ;   cmake --install build --config Release --component offcut --prefix build/stage
 ;   iscc /DAppVersion=0.1.0 /DStage=build\stage /DOutDir=build\installer packaging\offcut.iss
 ; Installs for the current user by default (no admin prompt); the user can
-; choose all users instead. Everything Offcut needs is in the stage folder:
-; nothing is downloaded at install or run time.
+; choose all users instead. Everything Offcut needs is in the stage folder
+; except the depth model (99 MB), which the installer downloads from Hugging
+; Face and checks against its SHA-256. If that fails, Offcut still installs and
+; works (it splits layers by brightness); installing again fetches the model.
+
+#define ModelFile "depth-anything-v2-small.onnx"
+#define ModelUrl "https://huggingface.co/onnx-community/depth-anything-v2-small/resolve/main/onnx/model.onnx"
+#define ModelSha256 "afb6a5c28f3b6bf1618c6e43f02073ef9dfdc70e937502d51603e57b0a1df10c"
 
 #ifndef AppVersion
   #define AppVersion "0.0.0"
@@ -43,7 +49,14 @@ ChangesAssociations=yes
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 
 [Files]
-Source: "{#Stage}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#Stage}\*"; Excludes: "data\models\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+; Downloaded on the Ready page (see [Code]); left alone if that failed.
+Source: "{tmp}\{#ModelFile}"; DestDir: "{app}\data\models"; Flags: external ignoreversion skipifsourcedoesntexist
+
+[UninstallDelete]
+Type: files; Name: "{app}\data\models\{#ModelFile}"
+Type: dirifempty; Name: "{app}\data\models"
+Type: dirifempty; Name: "{app}\data"
 
 [Icons]
 Name: "{group}\Offcut"; Filename: "{app}\offcut.exe"
@@ -58,3 +71,40 @@ Root: HKA; Subkey: "Software\Classes\Offcut.Project\shell\open\command"; ValueTy
 
 [Run]
 Filename: "{app}\offcut.exe"; Description: "{cm:LaunchProgram,Offcut}"; Flags: nowait postinstall skipifsilent
+
+[Code]
+var
+  DownloadPage: TDownloadWizardPage;
+
+function OnDownloadProgress(const Url, FileName: String; const Progress, ProgressMax: Int64): Boolean;
+begin
+  Result := True;
+end;
+
+procedure InitializeWizard;
+begin
+  DownloadPage := CreateDownloadPage('Downloading the depth model',
+    'Offcut uses it to sort a picture into layers by distance (99 MB).', @OnDownloadProgress);
+end;
+
+// On Ready → Install: fetch the model unless this install already has it.
+function NextButtonClick(CurPageID: Integer): Boolean;
+begin
+  Result := True;
+  if (CurPageID <> wpReady) or FileExists(ExpandConstant('{app}\data\models\{#ModelFile}')) then
+    Exit;
+  DownloadPage.Clear;
+  DownloadPage.Add('{#ModelUrl}', '{#ModelFile}', '{#ModelSha256}');
+  DownloadPage.Show;
+  try
+    try
+      DownloadPage.Download;
+    except
+      SuppressibleMsgBox('The depth model couldn''t be downloaded:' + #13#10 + GetExceptionMessage + #13#10#13#10 +
+        'Offcut will still install and work, splitting pictures into layers by brightness. ' +
+        'Run this installer again when you''re online to add the model.', mbInformation, MB_OK, IDOK);
+    end;
+  finally
+    DownloadPage.Hide;
+  end;
+end;
