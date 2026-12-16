@@ -1871,7 +1871,7 @@ void editor_window::sync_versions()
 {
     const auto* l = selected_item();
     auto p = current();
-    const bool show = p && l && !l->versions.empty() && p->step != work_step::sheets;
+    const bool show = p && l && !l->versions.empty();
     placement_box_->set_visible(!l || l->type != layer_type::ai_illustration);
     versions_box_->set_visible(show);
     if (!show)

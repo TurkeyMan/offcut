@@ -184,11 +184,10 @@ enum class work_step
 {
     box,       // the frame: size, borders, card, spacer
     picture,   // the picture placed in the opening
-    layers,    // the composition imagined as layers (today: reduced to sheet colours)
-    sheets,    // the sheets built from the layers
+    layers,    // the picture split into layers: the sheets of card themselves
     templates  // what's printed or cut
 };
-constexpr int work_steps = 5;
+constexpr int work_steps = 4;
 class history;
 struct project
 {

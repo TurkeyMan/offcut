@@ -153,10 +153,10 @@ int main(int argc, char** argv)
                                     }
                                     if (settings && ++ticks < 6)
                                         return;
-                                    // OFFCUT_STAGE=sheets: the snapshot shows that stage.
-                                    if (const char* stage = std::getenv("OFFCUT_STAGE"); stage && std::string_view(stage) == "sheets" && ++ticks < 3)
+                                    // OFFCUT_STAGE=layers: the snapshot shows that stage.
+                                    if (const char* stage = std::getenv("OFFCUT_STAGE"); stage && std::string_view(stage) == "layers" && ++ticks < 3)
                                     {
-                                        opened->set_stage(offcut::work_step::sheets);
+                                        opened->set_stage(offcut::work_step::layers);
                                         return;
                                     }
                                     (*ui)->save_snapshot(settings ? *settings : opened->native(), path);

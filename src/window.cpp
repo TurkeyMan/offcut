@@ -142,10 +142,6 @@ void show_project_setup(rap::ui& ui, rap::window* parent, transform_options opti
         });
     state->window->show();
 }
-const char* stage_name(work_step s)
-{
-    return s == work_step::picture ? "Arrange" : s == work_step::layers ? "Colours" : "Sheets";
-}
 }  // namespace
 
 void editor_window::build()
@@ -179,7 +175,7 @@ void editor_window::build()
     window_ = app_.ui.create(L::window{
         "Offcut",
         {L::vbox{
-            // Main toolbar: file · history · the five stages ·· Settings.
+            // Main toolbar: file · history · the four stages ·· Settings.
             L::toolbar{
                 L::tool_button{new_icon(), "New project from images… (Ctrl+N)"}.on_click([this] { choose_images(true); }),
                 L::tool_button{icon::named("document-open-symbolic"), "Open project… (Ctrl+O)"}.on_click([this] { choose_project(); }),
@@ -193,7 +189,7 @@ void editor_window::build()
                     .bind(stages_)
                     .width(620_px)
                     .height(30_px)
-                    .tooltip("Stages: Box, Picture, Layers, Sheets, Templates (Ctrl+1 to Ctrl+5). Any stage opens at any time.")
+                    .tooltip("Stages: Box, Picture, Layers, Templates (Ctrl+1 to Ctrl+4). Any stage opens at any time.")
                     .on_paint([this](painter& p, size_f s) { paint_stages(p, s); })
                     .on_pointer([this](const pointer_event& e) { return stage_pointer(e); }),
                 L::spacer{},
@@ -218,9 +214,8 @@ void editor_window::build()
                     {"move", L::hbox{L::check{"Snap to opening", true}.bind(snap_).tooltip("Edges snap to the opening within 3 mm. Hold Alt to place freely.")}},
                     {"crop", L::hbox{L::label{"Drag an edge to trim the image. Enter applies; Esc cancels."}}},
                     {"box", L::hbox{L::label{"Your frame to scale: the card that fits inside it, and its margin all round."}}},
-                    {"layers", L::hbox{L::label{"Your picture split into layers of card. Click a layer on the right to light it up here."}}},
+                    {"layers", L::hbox{L::label{"Your picture split into layers of card. Click a layer on the right to light it up here (floating pieces show red)."}}},
                     {"templates", L::hbox{L::label{"What you'll print or cut, sheet by sheet."}}},
-                    {"sheets", L::hbox{L::label{"Your card sheets, front to back. Select one to see it in the stack (floating pieces show red). When they look right: Next: Templates, bottom right."}}},
                 }
                     .bind(tool_options_),
                 L::spacer{},
@@ -560,14 +555,24 @@ void editor_window::build()
                                           .tooltip("Sheets of card, front to back, including the backing. The split redraws as you drag.")}}
                                  .align_group("inspector"),
                              L::label{"FRONT TO BACK"},
-                             L::list{depth_columns(), depth_model_ptr(*depth_rows_)}
+                             L::list{sheet_columns(), sheet_model_ptr(*sheet_rows_)}
+                                 .checkboxes()
                                  .selection(selection_mode::single)
                                  .headers(false)
                                  .row_height(48)
                                  .soft_selection()
-                                 .bind(depth_list_)
-                                 .on_selection_changed([this] { depth_chosen(); })
+                                 .bind(sheets_list_)
+                                 .on_selection_changed(
+                                     [this]
+                                     {
+                                         if (syncing_)
+                                             return;
+                                         const auto sel = sheets_list_->selection();
+                                         select_sheet(sel.empty() ? -1 : int(sel.front()));
+                                     })
+                                 .tooltip("Ticked layers are stacked in the Assembled view; every layer is exported")
                                  .height(300_px),
+                             L::label{}.bind(sheet_info_).wrap(),
                              L::label{}.bind(build_check_).wrap(),
                              L::group{"Draw it differently",
                                       L::vbox{
@@ -624,27 +629,6 @@ void editor_window::build()
                              L::spacer{},
                          }
                                        .margins()}},
-                        {"sheets",
-                         L::vbox{
-                             L::list{sheet_columns(), sheet_model_ptr(*sheet_rows_)}
-                                           .checkboxes()
-                                           .selection(selection_mode::single)
-                                           .headers(false)
-                                           .row_height(40)
-                                           .soft_selection()
-                                           .bind(sheets_list_)
-                                           .on_selection_changed(
-                                               [this]
-                                               {
-                                                   if (syncing_)
-                                                       return;
-                                                   const auto sel = sheets_list_->selection();
-                                                   select_sheet(sel.empty() ? -1 : int(sel.front()));
-                                               })
-                                 .stretch(),
-                             L::label{}.bind(sheet_info_).wrap(),
-                             L::label{"Ticks choose what the Assembled view stacks; every sheet is exported."}.wrap(),
-                         }},
                         {"templates",
                          L::scroll{L::vbox{
                              L::group{"Checks", L::label{}.bind(templates_checks_).wrap()},
@@ -806,7 +790,6 @@ rap::menu editor_window::ai_menu()
 {
     auto p = current();
     const bool ready = p && !p->busy;
-    const bool image_stage = p && p->step != work_step::sheets;  // Sheets doesn't show the selected image
     // Drawing needs a provider that draws. With none set up at all, the items
     // stay on: they open the prompt that points to Settings.
     bool draws = true;
@@ -824,10 +807,10 @@ rap::menu editor_window::ai_menu()
         {.label = "_Reimagine as shadowbox…" + needs, .action = [this] { reimagine(); }, .enabled = ready && draws && !p->layers.empty() && native_ai_supported()},
         {.label = "R_efine with AI…" + needs,
          .action = [this, p] { refine_dialog(p->selected_layer, p->layers[p->selected_layer].version, ai_task::refine); },
-         .enabled = ready && draws && image_stage && selected_item() && !selected_item()->versions.empty()},
+         .enabled = ready && draws && p && selected_item() && !selected_item()->versions.empty()},
         {.label = "_Fix with AI…" + needs,
          .action = [this, p] { refine_dialog(p->selected_layer, p->layers[p->selected_layer].version, ai_task::fix_support); },
-         .enabled = ready && draws && image_stage && selected_item() && selected_item()->version != 0},
+         .enabled = ready && draws && p && selected_item() && selected_item()->version != 0},
         {.label = "Cancel AI request", .action = [this] { cancel_ai(); }, .enabled = p && p->busy && p->ai_running && p->cancel && !p->cancel->load()},
         menu_item::separator(),
         {.label = "Use my own AI app",
@@ -921,15 +904,14 @@ void editor_window::set_stage(work_step s)
     end_crop(true);  // leaving Arrange keeps the crop, as clicking away does
     p->moved |= p->busy && s != p->step;
     p->step = s;
-    // The stage is the view; Sheets keeps whether it showed one or all.
+    // The stage is the view; Layers and Templates keep whether they showed
+    // one sheet or all.
     if (s == work_step::box || s == work_step::picture)
         p->view = view_mode::original;
-    else if (s == work_step::layers)
-        p->view = p->cuts.empty() ? view_mode::original : view_mode::assembled;
+    else if (s == work_step::layers && p->cuts.empty())
+        p->view = view_mode::original;
     else if (p->view == view_mode::original)
         p->view = view_mode::assembled;
-    // A list filled while its stage was hidden can show no rows: the stage
-    // opening fills it again from scratch.
     refresh();
 }
 void editor_window::set_view(view_mode mode)
@@ -1118,37 +1100,28 @@ void editor_window::sync_tool_row()
     touch_controls_->set_visible(place);
     move_tool_->set_checked(tool_ == tool::move);
     crop_tool_->set_checked(tool_ == tool::crop);
-    static constexpr const char* tool_pages[work_steps] = {"box", "move", "layers", "sheets", "templates"};
+    static constexpr const char* tool_pages[work_steps] = {"box", "move", "layers", "templates"};
     tool_options_->show(place && cropping_ ? "crop" : tool_pages[int(stage)]);
     const bool image = p && p->selected_layer >= 0 && p->selected_layer < int(p->layers.size());
     move_actions_->set_visible(place && !cropping_);
     move_actions_->set_enabled(image && !p->busy && placeable(p->selected_layer));
     crop_actions_->set_visible(place && cropping_);
-    sheets_actions_->set_visible(stage == work_step::layers || stage == work_step::sheets);
+    sheets_actions_->set_visible(stage == work_step::layers);
     sheets_actions_->set_enabled(p && !p->busy && !p->layers.empty());
-    view_switch_->set_visible((stage == work_step::sheets || stage == work_step::templates) && p && !p->cuts.empty());
+    view_switch_->set_visible((stage == work_step::layers || stage == work_step::templates) && p && !p->cuts.empty());
     views_[0]->set_checked(!p || p->view != view_mode::layer);
     views_[1]->set_checked(p && p->view == view_mode::layer);
     // The open stage's page (docs/ui-rework.md).
-    static constexpr const char* pages[work_steps] = {"box", "picture", "layers", "sheets", "templates"};
+    static constexpr const char* pages[work_steps] = {"box", "picture", "layers", "templates"};
     panel_->show(pages[int(stage)]);
-    // A list whose rows were set while its page was hidden can show none,
-    // though they're there to click: the page now showing gets its list
-    // filled again, visible. After the layout the show set off, too: that
-    // layout can come later (posted), and the page is then painted whole,
-    // which clears the list's own pending repaint, so a refill made now,
-    // before it, is lost (which list showed empty depended on which page's
-    // layout ran at once).
     if (shown_page_ != int(stage))
     {
+        // Its list, left alone while hidden (sync_lists), now has a height
+        // to scroll in: the selected row into view.
         shown_page_ = int(stage);
-        refill_list(stage);
-        app_.ui.post(
-            [this, weak = std::weak_ptr<void>(alive_), stage]
-            {
-                if (!weak.expired() && shown_page_ == int(stage))
-                    refill_list(stage);
-            });
+        if (auto* list = place ? layers_list_ : stage == work_step::layers ? sheets_list_ : nullptr)
+            if (const auto sel = list->selection(); !sel.empty())
+                list->scroll_to(sel.front(), scroll_align::nearest);
     }
     std::string title;
     switch (stage)
@@ -1162,9 +1135,6 @@ void editor_window::sync_tool_row()
         case work_step::layers:
             title = p && p->stale ? "LAYERS — out of date" : "LAYERS";
             break;
-        case work_step::sheets:
-            title = p && p->stale ? "SHEETS — out of date" : "SHEETS — front to back";
-            break;
         case work_step::templates:
             title = "TEMPLATES";
             break;
@@ -1173,11 +1143,11 @@ void editor_window::sync_tool_row()
     // Picture: the selected picture's placement, else a hint.
     properties_->show(image ? "image" : "none");
     properties_title_->set_text(image ? "PICTURE — " + p->layers[p->selected_layer].name : std::string("PICTURE"));
-    if (p && stage == work_step::sheets && p->selected_cut >= 0 && p->selected_cut < int(p->cuts.size()))
+    if (p && stage == work_step::layers && p->selected_cut >= 0 && p->selected_cut < int(p->cuts.size()))
     {
         const int i = p->selected_cut, n = int(p->cuts.size());
         const size_t floating = size_t(i) < floating_.size() ? floating_[i] : 0;
-        sheet_info_->set_text(std::format("{}Sheet {} of {}{}. {}. {}.\nDesign Space size: {:g} × {:g} mm.", p->stale ? "Out of date: made before your last change.\n" : "", i + 1, n,
+        sheet_info_->set_text(std::format("Layer {} of {}{}. {}. {}.\nDesign Space size: {:g} × {:g} mm.", i + 1, n,
                                           i == 0 ? ", the front" : i + 1 == n ? ", the backing" : "",
                                           p->cuts[i].visible ? "Shown in the stack" : "Hidden from the stack",
                                           floating ? std::format("{} floating {} (red)", floating, floating == 1 ? "piece" : "pieces")
@@ -1386,7 +1356,7 @@ void editor_window::select_sheet(int index)
     p->moved |= p->busy && was != p->selected_cut;
     // Selecting a sheet highlights it in the stack; only the Single view
     // (its button, or 1–9) shows one sheet alone. It never switches stage.
-    if (p->step == work_step::sheets && p->view == view_mode::original)
+    if (p->step == work_step::layers && p->view == view_mode::original)
         p->view = view_mode::assembled;
     sync_lists();
     sync_tool_row();
@@ -1635,9 +1605,9 @@ void editor_window::sync_guidance()
                 action = "Make layers again";
                 guidance_do_ = [this] { generate(); };
                 break;
-            case guidance_action::show_sheets:
-                action = "Show sheets";
-                guidance_do_ = [this] { set_stage(work_step::sheets); };
+            case guidance_action::show_layers:
+                action = "Show layers";
+                guidance_do_ = [this] { set_stage(work_step::layers); };
                 break;
             case guidance_action::export_:  // Next does this
                 break;
@@ -1702,13 +1672,6 @@ void editor_window::sync_next()
                 }
                 else if (sheets)
                 {
-                    text = "Next: Sheets ▸";
-                    next_do_ = [this] { set_stage(work_step::sheets); };
-                }
-                break;
-            case work_step::sheets:
-                if (sheets)
-                {
                     text = "Next: Templates ▸";
                     next_do_ = [this] { set_stage(work_step::templates); };
                 }
@@ -1762,7 +1725,7 @@ void editor_window::choose_illustration()
                                  {
                                      const auto image = read_image(path);
                                      apply_illustration(r, image.image);
-                                     r.step = work_step::sheets;
+                                     r.step = work_step::layers;
                                  },
                                  {}, "Import illustration");
                          });
@@ -1851,7 +1814,7 @@ void editor_window::import_paths(std::vector<std::string> paths, bool masks, std
                 result.selected_cut = 0;
                 result.stale = false;
                 result.view = view_mode::assembled;
-                result.step = work_step::sheets;
+                result.step = work_step::layers;
                 result.activity = "Imported sheet images. Check each mask before cutting.";
             }
             else

@@ -11,7 +11,7 @@
 namespace offcut
 {
 class history;
-// The editor shell (docs/ui-rework.md): the toolbar with the five-stage
+// The editor shell (docs/ui-rework.md): the toolbar with the four-stage
 // strip, a tool row, the canvas, the open stage's panel, and the bottom bar
 // whose Next does the next stage's default work.
 class editor_window
@@ -101,7 +101,6 @@ public:
     rap::window* plan_window() const;
 
     class layer_model;
-    class depth_model;
     class sheet_model;
 
 private:
@@ -238,19 +237,16 @@ private:
     std::unique_ptr<layer_model> layer_rows_;
     // ③ Layers: the layers front to back, the count's live split, the
     // build check and the earlier drafts.
-    std::unique_ptr<depth_model> depth_rows_;
-    rap::list* depth_list_ = nullptr;
     rap::slider* layer_slider_ = nullptr;
     rap::label* build_check_ = nullptr;
     rap::subscription split_timer_;
+    bool split_pending_ = false;  // the count moved, its split about to run: not yet out of date
     void layer_count_moved();
     void run_split();
-    void depth_chosen();
     void sync_layers_page();
     rap::menu drafts_menu();
     std::unique_ptr<sheet_model> sheet_rows_;
-    int shown_page_ = -1;  // the right panel's page last shown
-    void refill_list(work_step);
+    int shown_page_ = -1;  // the right panel's page showing: only its list is scrolled (sync_lists)
     rap::stack *panel_ = nullptr, *properties_ = nullptr, *tool_options_ = nullptr;
     // The bottom bar's two pages: "guidance" and "review" (the review bar,
     // for the AI loop, is a placeholder until that work lands).

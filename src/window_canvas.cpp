@@ -94,7 +94,7 @@ void editor_window::update_preview()
             const int sheet = p->selected_cut >= 0 && p->selected_cut < int(p->cuts.size()) ? p->selected_cut : -1;
             image = render_cuts(p->cuts, {.single = p->view == view_mode::layer ? std::max(0, sheet) : -1,
                                           .highlight = p->view == view_mode::assembled ? sheet : -1,
-                                          .floating = p->step == work_step::sheets});
+                                          .floating = p->step == work_step::layers});
         }
         if (image.valid())
             preview_ = app_.ui.create_image(image.width, image.height, pixel_format::rgba8, image.rgba.data(), size_t(image.width) * 4);
@@ -145,7 +145,7 @@ void editor_window::paint(painter& painter, size_f size)
         centred("No layers yet", dst.y + dst.h * .45f, heading);
         centred("Make layers (in the bar below) imagines your picture as layers.", dst.y + dst.h * .45f + 44, body);
     }
-    if (p->step == work_step::sheets && p->stale && !p->busy)
+    if (p->step == work_step::layers && p->view != view_mode::original && p->stale && !p->busy && !split_pending_)
     {
         // What's shown is the sheets as they were: say so over them.
         painter.rect(dst, 0, color{36, 41, 44, 110}, std::nullopt);
@@ -229,7 +229,7 @@ void editor_window::paint_stages(painter& p, size_f size)
 {
     stage_rects_.clear();
     auto doc = current();
-    const char* names[work_steps] = {"1  Box", "2  Picture", "3  Layers", "4  Sheets", "5  Templates"};
+    const char* names[work_steps] = {"1  Box", "2  Picture", "3  Layers", "4  Templates"};
     const float w = (size.w - 2) / work_steps, h = size.h - 4;
     // State marks: done ✓, needs attention • (out of date, or a problem).
     std::string marks[work_steps];
@@ -241,13 +241,12 @@ void editor_window::paint_stages(painter& p, size_f size)
             marks[1] = "✓";
         if (!doc->cuts.empty())
         {
-            marks[2] = doc->stale ? "•" : "✓";
             bool problem = doc->stale;
             for (size_t i = 0; i < floating_.size(); ++i)
                 problem = problem || floating_[i] != 0;
             for (size_t i = 0; i + 1 < doc->cuts.size(); ++i)
                 problem = problem || frame_only(doc->cuts[i], doc->options);
-            marks[3] = problem ? "•" : "✓";
+            marks[2] = problem ? "•" : "✓";
         }
     }
     p.rect({1, 2, size.w - 2, h}, 5, rap::paint{theme_color::base}, rap::paint{theme_color::border});
@@ -641,7 +640,6 @@ bool editor_window::key(const key_event& e)
             case '2':
             case '3':
             case '4':
-            case '5':
                 set_stage(work_step(e.codepoint - '1'));
                 break;
             case ']':
@@ -720,7 +718,7 @@ bool editor_window::key(const key_event& e)
         }
         case rap::key::page_up:
         case rap::key::page_down:
-            if (p->step != work_step::sheets || p->cuts.empty())
+            if (p->step != work_step::layers || p->cuts.empty())
                 return false;
             p->moved |= p->busy;
             p->selected_cut = std::clamp(p->selected_cut + (e.key == rap::key::page_down ? 1 : -1), 0, int(p->cuts.size()) - 1);
@@ -735,7 +733,7 @@ bool editor_window::key(const key_event& e)
     if (c == 'v')
     {
         if (!arrange)
-            flash("Move works in Arrange (Ctrl+1).");
+            flash("Move works in Picture (Ctrl+2).");
         else
             set_tool(tool::move);
         return true;
@@ -743,12 +741,12 @@ bool editor_window::key(const key_event& e)
     if (c == 'c')
     {
         if (!arrange)
-            flash("Crop works in Arrange (Ctrl+1).");
+            flash("Crop works in Picture (Ctrl+2).");
         else
             begin_crop();
         return true;
     }
-    if (p->step == work_step::sheets && !p->cuts.empty() && c >= '0' && c <= '9')
+    if (p->step == work_step::layers && !p->cuts.empty() && c >= '0' && c <= '9')
     {
         if (c == '0')
             set_view(view_mode::assembled);

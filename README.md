@@ -42,19 +42,20 @@ it generates a second.
 ## The window
 
 Following [docs/ux-design.md](docs/ux-design.md): a main toolbar with the stage
-switch (**1 Arrange › 2 Colours › 3 Sheets**, each marked done ✓ or needing
+switch (**1 Box › 2 Picture › 3 Layers › 4 Templates**, each marked done ✓ or needing
 attention •), a tool row, the canvas, a right panel with the list over
 Properties, and a guidance bar along the bottom. There is no menu bar.
 
 - **Main toolbar**: New, Open, Save · Undo, Redo · stage switch · Add images,
   Auto · AI, Export…, Settings.
-- **Tool row**: in Arrange, Move (V) and Crop (C), the Move tool's Snap to
+- **Tool row**: in Picture, Move (V) and Crop (C), the Move tool's Snap to
   opening option, and Touch bottom, Fit and Reset for the selected image; in
-  Sheets, Auto. Its height never changes.
-- **Right panel**: in Arrange and Colours, *Artwork*, the images front to back
+  Layers, Make on this computer. Its height never changes.
+- **Right panel**: in Picture, the images front to back
   with a tick for visibility, a thumbnail, the name and the size in mm; drag to
-  reorder, right-click for every image operation. In Sheets, *Sheets*, front to
-  back with a preview tick, a thumbnail and floating-piece counts. Ticking and
+  reorder, right-click for every image operation. In Layers, the layers
+  of card front to back with a preview tick, a thumbnail and a check for loose
+  pieces, under the layer count and above the AI tools and earlier drafts. Ticking and
   selecting never move the list. Properties shows the selected image (X, Y, W,
   H in mm, rotation, crop in source pixels, Touch bottom/left/right/top, Fit to
   frame, Reset), the selected sheet, or with nothing selected the Shadowbox
@@ -62,9 +63,9 @@ Properties, and a guidance bar along the bottom. There is no menu bar.
   new images start, Remove floating pieces and AI instructions.
 - **Guidance bar**: what is next or wrong, with one action ("Add an image to
   start", "Arrange your images, then Auto makes the sheets", "Design changed:
-  make the sheets again before exporting", "Sheet 2 has 3 floating pieces",
+  make the sheets again before exporting", "Layer 2 has 3 floating pieces",
   "Ready to export"); transient messages for five seconds; Cancel while an AI
-  request runs; frame size and sheets; in Sheets the Assembled and Single sheet
+  request runs; frame size and sheets; in Layers and Templates the Assembled and Single sheet
   views; and zoom.
 
 ## First workflow
@@ -90,10 +91,10 @@ Properties, and a guidance bar along the bottom. There is no menu bar.
    the border and the minimum feature width requested in the AI prompt.
 4. **Auto** (Ctrl+G) composes the images through their transforms, quantizes
    depth tones and builds sheets with limited hidden overlap, a continuous
-   frame and a solid backing, then opens Sheets. **Remove floating pieces**
+   frame and a solid backing, then opens Layers. **Remove floating pieces**
    discards card that cannot reach its sheet's frame; off, it stays and shows
-   red in Sheets. Specks are always removed.
-5. **Sheets** shows the ticked sheets stacked; the selected sheet is outlined and
+   red in Layers. Specks are always removed.
+5. **Layers** shows the ticked sheets stacked; the selected sheet is outlined and
    the others dimmed. Ticks change only the preview; every sheet is exported.
    **Single sheet** (or 1–9, Page Up/Down) shows one sheet alone; 0 goes back.
 6. **Export…** (Ctrl+E) shows a preflight and the cut list, then writes a new
@@ -112,7 +113,7 @@ selection, zoom and stage switches are not steps. The document is unsaved
 exactly when it differs from its last saved step.
 
 Shortcuts: Ctrl+N/O/S/W create/open/save/close projects; Ctrl+T opens a blank
-tab. Ctrl+I/G/E add images/Auto/Export. Ctrl+1/2/3 switch stages, Ctrl+]/[
+tab. Ctrl+I/G/E add images/Auto/Export. Ctrl+1 to 4 switch stages, Ctrl+]/[
 bring an image forward or send it back, Ctrl+=/−/0 zoom in/out/fit, and Ctrl+,
 opens Settings. V and C pick Move and Crop; Delete removes the selected image.
 

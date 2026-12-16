@@ -275,15 +275,15 @@ public:
     static std::string name(const project& p, size_t i)
     {
         const auto n = p.cuts.size();
-        return std::format("Sheet {}{}", i + 1, i == 0 ? " · front" : i + 1 == n ? " · backing" : "");
+        return std::format("Layer {}{}", i + 1, i == 0 ? " · front" : i + 1 == n ? " · backing" : "");
     }
     static std::string detail(const project& p, const std::vector<size_t>& floating, size_t i)
     {
         if (i + 1 < p.cuts.size() && frame_only(p.cuts[i], p.options))
-            return "frame only";
+            return "nothing on it";
         if (i < floating.size() && floating[i])
-            return std::format("{} floating", floating[i]);
-        return {};
+            return std::format("{} loose", floating[i]);
+        return "✓";
     }
     const cut_layer* at(size_t row) const { return shown && row < keys.size() && row < shown->cuts.size() ? &shown->cuts[row] : nullptr; }
     size_t row_count() const override { return keys.size(); }
@@ -301,10 +301,19 @@ public:
     {
         text_style s;
         if (column == 3 && at(row))
-            s.fg = theme_color::negative;
+            s.fg = detail(*shown, w_.floating_, row) == "✓" ? rap::paint{theme_color::positive} : rap::paint{theme_color::negative};
         else if (const auto* c = at(row); c && !c->visible)
             s.fg = theme_color::placeholder_text;
         return s;
+    }
+    std::string tooltip(size_t row, size_t column, point_f) const override
+    {
+        if (column != 3 || !at(row))
+            return {};
+        const auto t = detail(*shown, w_.floating_, row);
+        return t == "✓"             ? "Every piece reaches the frame"
+               : t == "nothing on it" ? "Only the frame: nothing in the picture landed on this layer"
+                                      : "Pieces that reach no edge would fall out of the card";
     }
     void paint(size_t row, size_t column, painter& p, const cell_info& cell) const override
     {
@@ -330,113 +339,12 @@ public:
 private:
     editor_window& w_;
 };
-// ③'s layers, front to back: what's on each, and whether it can be built.
-class editor_window::depth_model : public list_model
-{
-public:
-    explicit depth_model(editor_window& w) : w_(w) {}
-    std::shared_ptr<project> shown;
-    size_t rows = 0;
-    using list_model::notify_changed;
-    using list_model::notify_reset;
-    size_t row_count() const override { return rows; }
-    std::string text(size_t row, size_t column) const override
-    {
-        if (!shown || row >= shown->cuts.size())
-            return {};
-        const size_t n = shown->cuts.size();
-        if (column == 1)
-            return std::format("Layer {}{}", row + 1, row == 0 ? " · front" : row + 1 == n ? " · backing" : "");
-        if (column == 2)
-        {
-            if (row + 1 < n && frame_only(shown->cuts[row], shown->options))
-                return "nothing on it";
-            if (row < w_.floating_.size() && w_.floating_[row])
-                return std::format("{} loose", w_.floating_[row]);
-            return "✓";
-        }
-        return {};
-    }
-    text_style style(size_t row, size_t column) const override
-    {
-        text_style s;
-        if (column == 2)
-            s.fg = text(row, 2) == "✓" ? rap::paint{theme_color::positive} : rap::paint{theme_color::negative};
-        return s;
-    }
-    std::string tooltip(size_t row, size_t column, point_f) const override
-    {
-        if (column != 2)
-            return {};
-        const auto t = text(row, 2);
-        return t == "✓"             ? "Every piece reaches the frame"
-               : t == "nothing on it" ? "Only the frame: nothing in the picture landed on this layer"
-                                      : "Pieces that reach no edge would fall out of the card";
-    }
-    void paint(size_t row, size_t column, painter& p, const cell_info& cell) const override
-    {
-        if (shown && column == 0 && row < shown->cuts.size())
-            paint_thumbnail(p, cell, w_.sheet_thumbnail(row), false);
-    }
-
-private:
-    editor_window& w_;
-};
-void editor_window::depth_chosen()
-{
-    auto p = current();
-    if (!p || syncing_ || !depth_list_)
-        return;
-    const auto sel = depth_list_->selection();
-    if (sel.empty() || sel.front() >= p->cuts.size())
-        return;
-    p->selected_cut = int(sel.front());
-    if (p->view == view_mode::original)
-        p->view = view_mode::assembled;
-    update_preview();
-}
-// The list on the page just shown, filled again from scratch: rows a list
-// got while its page was hidden can be there (clickable) but undrawn.
-// Lists on hidden pages are left alone.
-void editor_window::refill_list(work_step stage)
-{
-    if (stage == work_step::layers)
-    {
-        depth_rows_->shown = nullptr;
-        sync_layers_page();
-        return;
-    }
-    if (stage == work_step::picture)
-        layer_rows_->shown = nullptr;
-    else if (stage == work_step::sheets)
-        sheet_rows_->shown = nullptr;
-    else
-        return;
-    sync_lists();
-}
 void editor_window::sync_layers_page()
 {
     auto p = current();
-    auto& m = *depth_rows_;
-    const size_t n = p ? p->cuts.size() : 0;
-    const bool same = m.shown == p && m.rows == n;
-    m.shown = p;
-    m.rows = n;
-    if (same)
-    {
-        if (n)
-            m.notify_changed(0, n);
-    }
-    else
-        m.notify_reset();
     if (!p)
         return;
-    if (n && p->selected_cut >= 0 && p->selected_cut < int(n))
-    {
-        const bool was = std::exchange(syncing_, true);
-        depth_list_->select({size_t(p->selected_cut)});
-        syncing_ = was;
-    }
+    const size_t n = p->cuts.size();
     // Can it be built? The first thing that stops it, in words.
     std::string check;
     if (p->layers.empty())
@@ -471,6 +379,7 @@ void editor_window::layer_count_moved()
 {
     if (syncing_)
         return;
+    split_pending_ = true;
     edit_options();
     // The split follows the slider once it rests a moment.
     split_timer_ = app_.ui.timer(350, false, [this] { run_split(); });
@@ -479,12 +388,16 @@ void editor_window::run_split()
 {
     auto p = current();
     if (!p || p->layers.empty())
+    {
+        split_pending_ = false;
         return;
+    }
     if (p->busy)
     {
         split_timer_ = app_.ui.timer(350, false, [this] { run_split(); });
         return;
     }
+    split_pending_ = false;
     if (p->stale || p->cuts.empty() || int(p->cuts.size()) != p->options.layers)
         generate();
 }
@@ -525,7 +438,6 @@ rap::menu editor_window::drafts_menu()
 editor_window::editor_window(application& a, project_tab first) : app_(a)
 {
     layer_rows_ = make_layer_model(*this);
-    depth_rows_ = std::make_unique<depth_model>(*this);
     sheet_rows_ = make_sheet_model(*this);
     build();
     insert(std::move(first));
@@ -547,21 +459,13 @@ rap::list_model* sheet_model_ptr(editor_window::sheet_model& m)
 {
     return &m;
 }
-rap::list_model* depth_model_ptr(editor_window::depth_model& m)
-{
-    return &m;
-}
-std::vector<column> depth_columns()
-{
-    return {{.title = "Preview", .width = 54_px, .painted = true}, {.title = "Layer", .stretch = true}, {.title = "Check", .width = 12_ch}};
-}
 std::vector<column> layer_columns()
 {
     return {{.title = "Shown", .width = 3_ch}, {.title = "Preview", .width = 54_px, .painted = true}, {.title = "Name", .stretch = true}, {.title = "Size", .width = 13_ch}};
 }
 std::vector<column> sheet_columns()
 {
-    return {{.title = "Shown", .width = 3_ch}, {.title = "Preview", .width = 54_px, .painted = true}, {.title = "Sheet", .stretch = true}, {.title = "Issues", .width = 11_ch}};
+    return {{.title = "Shown", .width = 3_ch}, {.title = "Preview", .width = 54_px, .painted = true}, {.title = "Layer", .stretch = true}, {.title = "Check", .width = 12_ch}};
 }
 
 // -- keeping the lists in place ------------------------------------------------
@@ -570,9 +474,11 @@ namespace
 {
 // Applies new rows without losing the user's place: changed rows redraw in
 // place; added or removed rows keep the row the user was looking at where it
-// was in the view.
+// was in the view. Only while its page shows: a list on a hidden page can have
+// no height, and scrolling one leaves Windows' list at a row before the first,
+// where it then draws nothing, or past the first, hiding it.
 template <class Model>
-void apply_rows(Model& model, rap::list* list, const std::shared_ptr<project>& p, std::vector<row_key> keys)
+void apply_rows(Model& model, rap::list* list, const std::shared_ptr<project>& p, std::vector<row_key> keys, bool showing)
 {
     if (model.shown != p)
     {
@@ -593,13 +499,13 @@ void apply_rows(Model& model, rap::list* list, const std::shared_ptr<project>& p
     std::optional<std::string> anchor;
     float offset = 0;
     const auto sel = list->selection();
-    if (!sel.empty() && sel.front() < model.keys.size())
+    if (showing && !sel.empty() && sel.front() < model.keys.size())
         if (const auto at = list->row_offset(sel.front()))
         {
             anchor = model.keys[sel.front()].id;
             offset = *at;
         }
-    for (size_t row = 0; !anchor && row < model.keys.size(); ++row)
+    for (size_t row = 0; showing && !anchor && row < model.keys.size(); ++row)
         if (const auto at = list->row_offset(row); at && *at >= 0)
         {
             anchor = model.keys[row].id;
@@ -674,15 +580,14 @@ void editor_window::sync_lists()
     for (size_t i = 0; i < p->cuts.size(); ++i)
         sheet_keys.push_back(
             {sheet_model::name(*p, i), std::format("{}\x1f{}\x1f{}", p->cuts[i].visible, sheet_model::detail(*p, floating_, i), sheet_thumbs_key_)});
-    const bool new_project = layer_rows_->shown != p;
-    apply_rows(*layer_rows_, layers_list_, p, std::move(layer_keys));
-    apply_rows(*sheet_rows_, sheets_list_, p, std::move(sheet_keys));
+    const bool picture_shows = shown_page_ == int(work_step::picture), layers_shows = shown_page_ == int(work_step::layers);
+    apply_rows(*layer_rows_, layers_list_, p, std::move(layer_keys), picture_shows);
+    apply_rows(*sheet_rows_, sheets_list_, p, std::move(sheet_keys), layers_shows);
     const int n = int(p->layers.size());
     select_row(layers_list_, p->selected_layer >= 0 && p->selected_layer < n ? std::optional<size_t>(size_t(n - 1 - p->selected_layer)) : std::nullopt,
-               true);
+               picture_shows);
     select_row(sheets_list_,
-               p->selected_cut >= 0 && p->selected_cut < int(p->cuts.size()) ? std::optional<size_t>(size_t(p->selected_cut)) : std::nullopt, true);
-    (void)new_project;
+               p->selected_cut >= 0 && p->selected_cut < int(p->cuts.size()) ? std::optional<size_t>(size_t(p->selected_cut)) : std::nullopt, layers_shows);
     // Thumbnails of layers that are gone, or whose pixels moved (a job's
     // result replaces the project): rebuilt as they're painted.
     size_t total = 0;

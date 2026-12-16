@@ -523,7 +523,7 @@ project load_project(const std::filesystem::path& path)
     if (!p.cuts.empty())
     {
         p.view = view_mode::assembled;
-        p.step = work_step::sheets;
+        p.step = work_step::layers;
     }
     else if (!p.layers.empty())
         p.step = work_step::picture;

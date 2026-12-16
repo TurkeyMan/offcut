@@ -575,7 +575,7 @@ void test_layer_editor(const std::filesystem::path& folder)
             user.view = view_mode::assembled;
             user.selected_layer = 1;
             std::swap(result.layers[0], result.layers[1]);
-            result.step = work_step::sheets;
+            result.step = work_step::templates;
             result.cuts.clear();
             keep_view(result, user);
             require(result.step == work_step::layers && result.selected_layer == 0 && result.view == view_mode::original,
@@ -768,7 +768,7 @@ void test_layer_editor(const std::filesystem::path& folder)
         g = guidance_for(p, {0, 0});
         require(g.text == "Ready to export." && g.level == guidance_level::done, "Ready state wrong");
         g = guidance_for(p, {0, 3});
-        require(g.text == "Sheet 2 has 3 floating pieces: they reach no edge of the sheet." && g.action == guidance_action::show_sheets,
+        require(g.text == "Layer 2 has 3 floating pieces: they reach no edge of the sheet." && g.action == guidance_action::show_layers,
                 "Floating pieces not reported");
         p.stale = true;
         require(guidance_for(p, {0, 3}).text.starts_with("Your picture or box changed"), "Stale sheets not reported first");

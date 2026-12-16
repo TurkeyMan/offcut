@@ -109,7 +109,7 @@ rap::subscription smoke_test(application& app, const std::filesystem::path& imag
                                     original.redo();
                                     require(p->layers[0].transform == moved, "Redo did not move it again");
                                     original.undo();
-                                    original.set_stage(work_step::sheets);
+                                    original.set_stage(work_step::layers);
                                     original.select_sheet(2);
                                     require(p->view == view_mode::assembled && p->selected_cut == 2, "Selecting a sheet left the Assembled view");
                                     p->cuts[1].visible = false;
@@ -632,7 +632,7 @@ rap::subscription scene_snapshot(application& app, const std::string& scene, std
                                 }
                                 if (*stage == 2)
                                 {
-                                    window.set_stage(work_step::sheets);
+                                    window.set_stage(work_step::layers);
                                     // Untick sheet 2; highlight sheet 3 in the stack.
                                     p->cuts[1].visible = false;
                                     window.refresh();

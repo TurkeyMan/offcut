@@ -29,7 +29,7 @@ docs/ux-design.md sections 3–8 once agreed. Wireframes are schematic.
 
 ```
 ┌───────────────────────────────────────────────────────────────────────────┐
-│ ☰  ↶ ↷   ① Box ✓ ─ ② Picture ✓ ─ ③ Layers ● ─ ④ Sheets ⟳ ─ ⑤ Templates   AI ● ⚙ │
+│ ☰  ↶ ↷   ① Box ✓ ─ ② Picture ✓ ─ ③ Layers ● ─ ④ Templates   AI ● ⚙ │
 ├───────────────────────────────────────────────────────┬───────────────────┤
 │                                                       │                   │
 │                                                       │   the stage's     │
@@ -46,7 +46,7 @@ docs/ux-design.md sections 3–8 once agreed. Wireframes are schematic.
   Tabs for several projects stay as they are.
 - **The stage strip.** Each stage shows its state: ✓ done, ● current,
   ⟳ out of date (an earlier change), ! a problem, blank not reached yet.
-  Ctrl+1…5 opens a stage.
+  Ctrl+1…4 opens a stage.
 - **AI ●** shows the provider in use and its state (connected, working, not
   set up). Clicking opens Settings ▸ AI providers.
 - **The bottom bar** replaces the guidance bar and the Auto button. While a
@@ -137,7 +137,14 @@ canvas: the draft                        panel
 - Bar: "Next: Build sheets ▸", or "Fix 1 problem" while something can't be
   built.
 
-## 7. ④ Sheets
+## 7. Sheets: now part of ③
+
+**Merged into ③ Layers (December 2026).** The split already makes the real
+sheets, so ③ and ④ listed the same things twice. ③ now has the one list, with
+the preview ticks, the selected sheet's details and the Stack / This sheet
+views; Templates is ④. Below is the original plan for the per-sheet work
+(roles, edges, hidden surfaces), which would go into ③. Elsewhere in this
+document, ④ still means this stage and ⑤ means Templates.
 
 ```
 canvas                                       panel: Sheet 3 · tree

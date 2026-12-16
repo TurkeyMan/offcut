@@ -1325,7 +1325,7 @@ void apply_illustration(project& r, const raster& image)
         for (const auto& layer : imported.layers)
             remaining += disconnected_components(layer);
         if (remaining)
-            r.activity += std::format(" {} floating pieces, marked red in Sheets.", remaining);
+            r.activity += std::format(" {} floating pieces, marked red in Layers.", remaining);
         std::string layers;
         for (size_t i = 0; i < imported.removed_per_layer.size(); ++i)
             if (imported.removed_per_layer[i])
@@ -1341,7 +1341,7 @@ void apply_illustration(project& r, const raster& image)
         size_t remaining = 0;
         for (const auto& layer : imported.layers)
             remaining += disconnected_components(layer);
-        r.activity += remaining ? std::format(" {} floating pieces, marked red in Sheets.", remaining) : " Every piece reaches the frame.";
+        r.activity += remaining ? std::format(" {} floating pieces, marked red in Layers.", remaining) : " Every piece reaches the frame.";
     }
     if (imported.cropped_fraction > .03)
         r.activity += std::format(" Cropped {:.0f}% to fit the frame.", imported.cropped_fraction * 100);
