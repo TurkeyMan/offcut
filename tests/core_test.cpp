@@ -24,6 +24,7 @@
 #include "versions.h"
 #include "ai_workflow.h"
 #include "director.h"
+#include "composition.h"
 #ifdef OFFCUT_HAS_DEPTH
 #include "depth.h"
 #endif
@@ -1950,6 +1951,43 @@ int main(int argc, char** argv)
                         last = edge;
                     }
                     require(worst <= 2, std::format("A painted edit's edge steps {} px a row (a staircase)", worst).c_str());
+                }
+                {
+                    // The drawing's own colours, for the composition planner: two
+                    // purples 12 apart stay two (the robots and their wall),
+                    // antialiased edges between them make no colours of their
+                    // own, and a small far shape is one piece with its place.
+                    const int w = 300, h = 200;
+                    raster drawing{w, h, std::vector<uint8_t>(size_t(w) * h * 4, 255)};
+                    const rgb wall{0x78, 0x54, 0x78}, robot{0x78, 0x60, 0x78}, sky{0xe8, 0xd8, 0xb0}, eye{0xf0, 0x80, 0x20};
+                    for (int y = 0; y < h; ++y)
+                        for (int x = 0; x < w; ++x)
+                        {
+                            rgb c = y < 60 ? sky : (x > 100 && x < 200) ? robot : wall;
+                            if (x == 100 || x == 200)
+                                c = {0x78, 0x5a, 0x78};  // antialiased between them
+                            if (y == 60)
+                                c = {0xb0, 0x96, 0x94};  // and between sky and wall
+                            if (std::hypot(x - 150, y - 120) < 6)
+                                c = eye;
+                            paint_pixel(drawing, x, y, c);
+                        }
+                    depth_field depth{w, h, std::vector<float>(size_t(w) * h, .2f)};
+                    for (int y = 60; y < h; ++y)
+                        for (int x = 101; x < 200; ++x)
+                            depth.nearness[size_t(y) * w + x] = .8f;
+                    const auto colours = drawing_colours(drawing, &depth);
+                    const auto find = [&](rgb c) { return std::ranges::find_if(colours, [&](const drawing_colour& d) { return d.colour == c; }); };
+                    require(colours.size() == 4 && find(wall) != colours.end() && find(robot) != colours.end() && find(sky) != colours.end() &&
+                                find(eye) != colours.end(),
+                            std::format("The drawing's colours weren't found as drawn: {}", drawing_colours_json(colours)).c_str());
+                    const auto& e = *find(eye);
+                    require(e.pieces == 1 && std::abs(e.x - .5) < .02 && std::abs(e.y - .6) < .02 && find(robot)->nearness > .7 && find(wall)->nearness < .3 &&
+                                std::abs(find(wall)->share - (2. * 100 * 140 + 2 * 140) / (w * h)) < .02,
+                            std::format("The drawing's colours were misplaced: {}", drawing_colours_json(colours)).c_str());
+                    const auto map = recolour(drawing, {wall, robot, sky, eye}, {sky, sky, sky, robot});
+                    require(map.width == w && map.rgba[(size_t(120) * w + 150) * 4 + 1] == robot[1] && map.rgba[(size_t(150) * w + 20) * 4] == sky[0],
+                            "A colour map wasn't applied");
                 }
                 // Four takes, each its own look and palette (a colour per layer).
                 const auto takes = prepare_describe_options(d, "a lighthouse");

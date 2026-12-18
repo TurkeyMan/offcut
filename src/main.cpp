@@ -1,6 +1,7 @@
 #ifdef OFFCUT_HAS_DEPTH
 #include <cmath>
 #include <format>
+#include "composition.h"
 #include "depth.h"
 #include "export.h"
 #include "image_io.h"
@@ -22,6 +23,26 @@ int main(int argc, char** argv)
     }
     if (const int result = offcut::director_command(argc, argv); result >= 0)
         return result;
+    // offcut --colours <image>: the drawing's colours as the composition
+    // planner is given them (with how near each is, when depth is here).
+    if (argc == 3 && std::string_view(argv[1]) == "--colours")
+    {
+        try
+        {
+            const auto picture = offcut::read_image(offcut::from_utf8(argv[2])).image;
+            std::optional<offcut::depth_field> depth;
+#ifdef OFFCUT_HAS_DEPTH
+            depth = offcut::estimate_depth(picture);
+#endif
+            std::printf("%s\n", offcut::drawing_colours_json(offcut::drawing_colours(picture, depth ? &*depth : nullptr)).c_str());
+            return 0;
+        }
+        catch (const std::exception& e)
+        {
+            std::fprintf(stderr, "offcut --colours: %s\n", e.what());
+            return 1;
+        }
+    }
 #ifdef OFFCUT_HAS_DEPTH
     // offcut --depth <image> <folder>: the depth estimate and its bands, as
     // pictures, to see what the split works from.

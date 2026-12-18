@@ -23,7 +23,7 @@ endforeach()
 string(APPEND builtin_prompts "    return {};\n}\n}  // namespace offcut\n")
 file(CONFIGURE OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/builtin_prompts.cpp CONTENT "${builtin_prompts}" @ONLY)
 add_library(offcut_core src/project.cpp src/transform.cpp src/history.cpp src/guidance.cpp src/export.cpp src/ai_client.cpp src/ai_provider.cpp src/chatgpt_auth.cpp src/chatgpt_store.cpp src/ai_responses.cpp src/director.cpp src/local_ops.cpp
-            src/prompts.cpp src/versions.cpp src/ai_workflow.cpp src/auto_loop.cpp ${CMAKE_CURRENT_BINARY_DIR}/builtin_prompts.cpp)
+            src/prompts.cpp src/versions.cpp src/composition.cpp src/ai_workflow.cpp src/auto_loop.cpp ${CMAKE_CURRENT_BINARY_DIR}/builtin_prompts.cpp)
 if(WIN32)
   target_link_libraries(offcut_core PUBLIC winhttp advapi32 bcrypt cabinet ws2_32 shell32 ole32)
 endif()

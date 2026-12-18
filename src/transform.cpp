@@ -788,6 +788,27 @@ void set_depth_estimator(depth_estimator e)
     c.estimate = std::move(e);
     c.made.clear();
 }
+std::optional<depth_field> estimate_picture_depth(const raster& r)
+{
+    depth_estimator estimate;
+    {
+        auto& c = depth_cache();
+        std::scoped_lock hold(c.lock);
+        estimate = c.estimate;
+    }
+    if (!estimate || !r.valid())
+        return std::nullopt;
+    try
+    {
+        auto d = estimate(r);
+        if (d && d->width > 0 && d->height > 0 && d->nearness.size() == size_t(d->width) * d->height)
+            return d;
+    }
+    catch (const std::exception&)
+    {
+    }
+    return std::nullopt;
+}
 bool depth_split_available()
 {
     auto& c = depth_cache();

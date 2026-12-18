@@ -1,0 +1,209 @@
+#include "composition.h"
+#include <algorithm>
+#include <climits>
+#include <cmath>
+#include <format>
+#include <stdexcept>
+#include <unordered_map>
+namespace offcut
+{
+namespace
+{
+int distance2(const rgb& a, const uint8_t* b)
+{
+    const int dr = a[0] - b[0], dg = a[1] - b[1], db = a[2] - b[2];
+    return dr * dr + dg * dg + db * db;
+}
+// Nearest of `colours`, cached by 15-bit colour (antialiasing repeats).
+struct nearest_cache
+{
+    const std::vector<rgb>& colours;
+    std::unordered_map<uint32_t, int> seen;
+    int operator()(const uint8_t* p)
+    {
+        const uint32_t key = uint32_t(p[0]) << 16 | uint32_t(p[1]) << 8 | p[2];
+        if (const auto it = seen.find(key); it != seen.end())
+            return it->second;
+        int best = 0, best_d = INT_MAX;
+        for (int i = 0; i < int(colours.size()); ++i)
+            if (const int d = distance2(colours[size_t(i)], p); d < best_d)
+                best_d = d, best = i;
+        seen.emplace(key, best);
+        return best;
+    }
+};
+}  // namespace
+std::vector<drawing_colour> drawing_colours(const raster& drawing, const depth_field* depth, size_t most)
+{
+    if (!drawing.valid())
+        return {};
+    const int w = drawing.width, h = drawing.height;
+    const auto at = [&](int x, int y) { return drawing.rgba.data() + (size_t(y) * w + x) * 4; };
+    // Flat pixels: like their four neighbours. Antialiased edges and noise
+    // aren't, so they don't make colours of their own.
+    std::vector<uint8_t> flat(size_t(w) * h);
+    const auto like = [](const uint8_t* a, const uint8_t* b) { return std::abs(a[0] - b[0]) <= 6 && std::abs(a[1] - b[1]) <= 6 && std::abs(a[2] - b[2]) <= 6; };
+    struct bin
+    {
+        double r = 0, g = 0, b = 0;
+        size_t n = 0;
+    };
+    std::unordered_map<uint32_t, bin> bins;
+    size_t flat_count = 0;
+    for (int y = 1; y + 1 < h; ++y)
+        for (int x = 1; x + 1 < w; ++x)
+        {
+            const auto* p = at(x, y);
+            if (!like(p, at(x - 1, y)) || !like(p, at(x + 1, y)) || !like(p, at(x, y - 1)) || !like(p, at(x, y + 1)))
+                continue;
+            flat[size_t(y) * w + x] = 1;
+            ++flat_count;
+            auto& b = bins[uint32_t(p[0] >> 2) << 12 | uint32_t(p[1] >> 2) << 6 | uint32_t(p[2] >> 2)];
+            b.r += p[0], b.g += p[1], b.b += p[2], ++b.n;
+        }
+    if (!flat_count)
+        return {};
+    // Bins, largest first, joined into colours: a shade within about 9 steps
+    // of a colour is that colour (the robots' two purples, 12 apart, aren't).
+    std::vector<bin> order;
+    for (const auto& [k, b] : bins)
+        order.push_back(b);
+    std::ranges::sort(order, [](const bin& a, const bin& b) { return a.n > b.n; });
+    std::vector<bin> joined;
+    for (const auto& b : order)
+    {
+        const double r = b.r / b.n, g = b.g / b.n, bl = b.b / b.n;
+        bin* into = nullptr;
+        double best = 9.5 * 9.5;
+        for (auto& j : joined)
+        {
+            const double dr = j.r / j.n - r, dg = j.g / j.n - g, db = j.b / j.n - bl;
+            if (const double d = dr * dr + dg * dg + db * db; d < best)
+                best = d, into = &j;
+        }
+        if (into)
+            into->r += b.r, into->g += b.g, into->b += b.b, into->n += b.n;
+        else
+            joined.push_back(b);
+    }
+    std::ranges::sort(joined, [](const bin& a, const bin& b) { return a.n > b.n; });
+    std::vector<rgb> colours;
+    for (const auto& j : joined)
+        if (colours.size() < most && j.n * 1000 >= size_t(w) * h)
+            colours.push_back({uint8_t(std::lround(j.r / j.n)), uint8_t(std::lround(j.g / j.n)), uint8_t(std::lround(j.b / j.n))});
+    if (colours.empty())
+        return {};
+    // Every pixel to its nearest colour: shares count edges too; centres and
+    // extents only the flat pixels (an edge pixel could go either way).
+    std::vector<drawing_colour> out(colours.size());
+    std::vector<size_t> all(colours.size()), flats(colours.size());
+    std::vector<double> sx(colours.size()), sy(colours.size()), near_sum(colours.size());
+    std::vector<size_t> near_n(colours.size());
+    std::vector<std::vector<int>> xs(colours.size()), ys(colours.size());
+    std::vector<int> label(size_t(w) * h);
+    nearest_cache nearest{colours, {}};
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x)
+        {
+            const int c = nearest(at(x, y));
+            label[size_t(y) * w + x] = c;
+            ++all[size_t(c)];
+            if (!flat[size_t(y) * w + x])
+                continue;
+            ++flats[size_t(c)];
+            sx[size_t(c)] += x, sy[size_t(c)] += y;
+            if ((x + y) % 4 == 0)
+                xs[size_t(c)].push_back(x), ys[size_t(c)].push_back(y);
+            if (depth)
+            {
+                const int dx = std::clamp(int((x + .5) * depth->width / w), 0, depth->width - 1);
+                const int dy = std::clamp(int((y + .5) * depth->height / h), 0, depth->height - 1);
+                near_sum[size_t(c)] += depth->nearness[size_t(dy) * depth->width + dx];
+                ++near_n[size_t(c)];
+            }
+        }
+    // Pieces: on a coarse grid (about 200 px across), areas of the colour
+    // at least 0.05% of the picture.
+    const int step = std::max(1, std::max(w, h) / 200), gw = (w + step - 1) / step, gh = (h + step - 1) / step;
+    std::vector<int> grid(size_t(gw) * gh, -1);
+    for (int y = 0; y < gh; ++y)
+        for (int x = 0; x < gw; ++x)
+            grid[size_t(y) * gw + x] = label[size_t(std::min(h - 1, y * step + step / 2)) * w + std::min(w - 1, x * step + step / 2)];
+    std::vector<uint8_t> seen(grid.size());
+    std::vector<int> stack;
+    const size_t piece_min = std::max<size_t>(1, grid.size() / 2000);
+    for (size_t start = 0; start < grid.size(); ++start)
+    {
+        if (seen[start])
+            continue;
+        const int c = grid[start];
+        size_t size = 0;
+        stack = {int(start)};
+        seen[start] = 1;
+        while (!stack.empty())
+        {
+            const int i = stack.back();
+            stack.pop_back();
+            ++size;
+            const int x = i % gw, y = i / gw;
+            for (const auto [dx, dy] : {std::pair{1, 0}, {-1, 0}, {0, 1}, {0, -1}})
+                if (x + dx >= 0 && x + dx < gw && y + dy >= 0 && y + dy < gh)
+                    if (const int j = (y + dy) * gw + x + dx; !seen[size_t(j)] && grid[size_t(j)] == c)
+                        seen[size_t(j)] = 1, stack.push_back(j);
+        }
+        if (size >= piece_min)
+            ++out[size_t(c)].pieces;
+    }
+    const auto quantile = [](std::vector<int>& v, double q)
+    {
+        if (v.empty())
+            return 0;
+        const auto k = size_t(std::clamp(q, 0., 1.) * double(v.size() - 1));
+        std::nth_element(v.begin(), v.begin() + std::ptrdiff_t(k), v.end());
+        return v[k];
+    };
+    for (size_t c = 0; c < colours.size(); ++c)
+    {
+        auto& o = out[c];
+        o.colour = colours[c];
+        o.share = double(all[c]) / (double(w) * h);
+        if (flats[c])
+            o.x = sx[c] / flats[c] / w, o.y = sy[c] / flats[c] / h;
+        // The extent without its stray 1% at either end.
+        o.left = double(quantile(xs[c], .01)) / w, o.right = double(quantile(xs[c], .99) + 1) / w;
+        o.top = double(quantile(ys[c], .01)) / h, o.bottom = double(quantile(ys[c], .99) + 1) / h;
+        if (near_n[c])
+            o.nearness = near_sum[c] / double(near_n[c]);
+    }
+    std::ranges::stable_sort(out, [](const drawing_colour& a, const drawing_colour& b) { return a.share > b.share; });
+    return out;
+}
+std::string drawing_colours_json(const std::vector<drawing_colour>& colours)
+{
+    std::string out = "[";
+    for (size_t i = 0; i < colours.size(); ++i)
+    {
+        const auto& c = colours[i];
+        out += std::format("{}{{\"id\":\"c{}\",\"colour\":\"#{:02x}{:02x}{:02x}\",\"share_percent\":{:.1f},\"centre\":[{:.2f},{:.2f}],"
+                           "\"extent\":[{:.2f},{:.2f},{:.2f},{:.2f}],\"pieces\":{}",
+                           i ? "," : "", i + 1, c.colour[0], c.colour[1], c.colour[2], c.share * 100, c.x, c.y, c.left, c.top, c.right, c.bottom, c.pieces);
+        if (c.nearness >= 0)
+            out += std::format(",\"nearness\":{:.2f}", c.nearness);
+        out += "}";
+    }
+    return out + "]";
+}
+raster recolour(const raster& drawing, const std::vector<rgb>& from, const std::vector<rgb>& to)
+{
+    if (!drawing.valid() || from.empty() || from.size() != to.size())
+        throw std::runtime_error("The colour map doesn't match.");
+    raster out = drawing;
+    nearest_cache nearest{from, {}};
+    for (size_t p = 0; p + 3 < out.rgba.size(); p += 4)
+    {
+        const auto& c = to[size_t(nearest(out.rgba.data() + p))];
+        out.rgba[p] = c[0], out.rgba[p + 1] = c[1], out.rgba[p + 2] = c[2], out.rgba[p + 3] = 255;
+    }
+    return out;
+}
+}  // namespace offcut

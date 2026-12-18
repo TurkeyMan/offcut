@@ -91,6 +91,10 @@ struct depth_field
 using depth_estimator = std::function<std::optional<depth_field>(const raster&)>;
 void set_depth_estimator(depth_estimator);
 bool depth_split_available();
+// The installed estimator's depth of a picture; none without one, or if it
+// fails. Depth is only ever read as numbers (which planes are near), never
+// drawn into a picture a model sees.
+std::optional<depth_field> estimate_picture_depth(const raster&);
 // The picture's own colour regions (superpixels), each given its depth,
 // then grouped into o.layers bands of distance: the nearest band is the
 // front sheet (0), the farthest the backing.
