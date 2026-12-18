@@ -1830,6 +1830,39 @@ int main(int argc, char** argv)
                     const auto item = t.layers[size_t(index)].id;
                     const int before = find_version(t.layers[size_t(index)], t.layers[size_t(index)].version)->issues;
                     std::string said;
+                    {
+                        // A loose piece that is part of the picture isn't moved back
+                        // (it would take that layer's colour): it stays a problem.
+                        project s;
+                        s.options.layers = 3;
+                        s.options.connect = false;
+                        const auto pal = default_palette(3);
+                        const auto g = dimensions(s.options);
+                        raster ear{g.w, g.h, std::vector<uint8_t>(size_t(g.w) * g.h * 4, 255)};
+                        for (int y = 0; y < g.h; ++y)
+                            for (int x = 0; x < g.w; ++x)
+                                paint_pixel(ear, x, y, border(x, y, g) ? pal[0] : std::abs(x - g.w / 2) < 25 && std::abs(y - g.h / 2) < 25 ? pal[1] : pal[2]);
+                        auto e = prepare_describe(s, "an ear");
+                        e.palette = palette_text(pal);
+                        e.composition = ear;
+                        ai_result drawn;
+                        drawn.image = ear;
+                        const auto id = s.layers[size_t(apply_ai_result(s, e, drawn))].id;
+                        auto s2 = s;
+                        const int kept = tidy_locally(s, id, 2, nullptr, .001), moved = tidy_locally(s2, id, 2, nullptr);
+                        const auto& sl = s.layers[size_t(s.find_layer(id))];
+                        require(kept == 0 && find_version(sl, sl.version)->issues == 1 && moved >= 1,
+                                std::format("A loose part of the picture was moved back unseen: {} and {} tidies", kept, moved).c_str());
+                        // What's sent: the prompt says what the bands are, and the size of
+                        // the picture's part.
+                        auto sendable = prepare_refinement(s, id, sl.version, ai_task::refine, "Join the ear.");
+                        sendable.endpoint.size = "1536x1024";
+                        assemble(sendable);
+                        const auto bands = request_bands(sendable);
+                        require(bands.needed() == sendable.prompt.contains("grey bands") &&
+                                    (!bands.needed() || sendable.prompt.contains(std::format("{} × {} pixels, with a solid border", bands.w, bands.h))),
+                                "The request doesn't explain its bands");
+                    }
                     const int added = tidy_locally(t, item, 2, &said);
                     const auto& l = t.layers[size_t(t.find_layer(item))];
                     const int after = find_version(l, l.version)->issues;
@@ -2037,10 +2070,47 @@ int main(int argc, char** argv)
                     {
                         unmapped_rejected = true;
                     }
-                    const auto kept = validate_likeness(R"({"items":[{"item":"robot","identifiable":true,"note":""}],"same_scene":true,"scene_note":"","fix":""})");
+                    const auto kept = validate_likeness(R"({"items":[{"item":"robot","identifiable":true,"cut_off":false,"note":""}],"same_scene":true,"scene_note":"","fix":""})");
                     const auto lost = validate_likeness(
-                        R"({"items":[{"item":"robot","identifiable":false,"note":"merged into the wall"}],"same_scene":true,"scene_note":"","fix":"Make the robot a darker layer than the wall."})");
+                        R"({"items":[{"item":"robot","identifiable":false,"cut_off":false,"note":"merged into the wall"}],"same_scene":true,"scene_note":"","fix":"Make the robot a darker layer than the wall."})");
                     require(unmapped_rejected && kept.pass && !lost.pass && lost.lost.size() == 1 && lost.fix.contains("darker"), "A likeness verdict was misread");
+                    const auto cut = validate_likeness(
+                        R"({"items":[{"item":"robot","identifiable":true,"cut_off":true,"note":"its right side"}],"same_scene":true,"scene_note":"","fix":"Show all of it."})");
+                    require(!cut.pass && cut.lost.size() == 1 && cut.lost[0].contains("cut off"), "A cut-off item passed the likeness check");
+                    {
+                        // One colour, two areas: the wall either side of the robot. One
+                        // placed on its own layer; the other stays with its colour.
+                        const auto& c = *find(wall);
+                        require(c.areas.size() == 2 && find(robot)->areas.empty() && drawing_colours_json(colours).contains(ids[0] + "b"),
+                                std::format("The wall's two areas weren't listed: {}", drawing_colours_json(colours)).c_str());
+                        auto apart = differ;
+                        apart.insert(apart.find("{\"id\":"), std::format("{{\"id\":\"{}{}\",\"layer\":1,\"as\":\"card\"}},", ids[0], c.areas[0].left < .2 ? 'a' : 'b'));
+                        const auto split = validate_composition_plan(apart, colours, 3);
+                        const auto r = apply_approach(drawing, split, split.approaches.front());
+                        const auto at = [&](int x, int y) { return rgb{r.rgba[(size_t(y) * w + x) * 4], r.rgba[(size_t(y) * w + x) * 4 + 1], r.rgba[(size_t(y) * w + x) * 4 + 2]}; };
+                        require(at(20, 150) == rgb{0x22, 0x22, 0x44} && at(280, 150) == rgb{0x88, 0x66, 0x88}, "An area wasn't placed apart from its colour");
+                    }
+                    {
+                        // Bands: a 5:4 picture sent on a 3:2 canvas comes back whole, even
+                        // with the bands moved a little; with none drawn, the middle.
+                        const auto b = bands_for(1280, 1024, 1536, 1024);
+                        require(b.needed() && b.w == 1280 && b.x == 128 && !bands_for(1536, 1024, 1536, 1024).needed() && bands_for(1000, 1000, 1024, 1536).h == 1024,
+                                "The bands were sized wrongly");
+                        raster picture{1280, 1024, std::vector<uint8_t>(size_t(1280) * 1024 * 4, 255)};
+                        for (int y = 0; y < 1024; ++y)
+                            for (int x = 0; x < 1280; ++x)
+                                paint_pixel(picture, x, y, x < 8 ? rgb{200, 30, 30} : x >= 1272 ? rgb{30, 30, 200} : rgb{240, 200, 60});
+                        const auto sent = add_bands(picture, b);
+                        const auto back = trim_bands(sent, b);
+                        raster moved = sent;  // 10 px to the right
+                        for (int y = 0; y < 1024; ++y)
+                            std::copy_n(sent.rgba.begin() + size_t(y) * 1536 * 4, size_t(1526) * 4, moved.rgba.begin() + (size_t(y) * 1536 + 10) * 4);
+                        const auto found = trim_bands(moved, b);
+                        const raster none{1536, 1024, std::vector<uint8_t>(size_t(1536) * 1024 * 4, 255)};
+                        require(sent.width == 1536 && back.width == 1280 && back.rgba == picture.rgba && found.width == 1280 && found.rgba == picture.rgba &&
+                                    trim_bands(none, b).width == 1280,
+                                std::format("The bands weren't taken off: {} and {} wide", back.width, found.width).c_str());
+                    }
                     // The plan applied as a version of a copy of the project: at the
                     // drawing's resolution, built and checked, and its built picture
                     // keeps the robot apart from the wall, its eye a hole to the back.

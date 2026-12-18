@@ -8,8 +8,14 @@ namespace offcut
 {
 refined refine_until_clean(const project& base, uint32_t item, std::shared_ptr<prepared_ai_upload> first, const std::string& direction,
                            const ai_account& drawer, const std::string& key, const std::filesystem::path& parent, const std::atomic_bool* cancel,
-                           round_log& log, size_t step, const likeness_check& alike, bool base_counts, int tries){
+                           round_log& log, size_t step, const likeness_check& alike, bool base_counts, int tries)
+{
     project scratch = base;
+    // Loose pieces count as problems here, for the illustrator to join or
+    // redraw: moved back a layer unseen, a robot's ear took the garland's
+    // colour and the drawing still passed as clean.
+    scratch.options.connect = false;
+    constexpr double small_loose = .001;  // of the picture: a crumb nobody misses
     auto u = first;
     refined best;
     best.issues = INT_MAX;
@@ -55,7 +61,11 @@ refined refine_until_clean(const project& base, uint32_t item, std::shared_ptr<p
         log.note(step, issues       ? std::format("{}: {} {} left", label, issues, issues == 1 ? "problem" : "problems")
                        : !is_alike ? std::format("{}: clean, but not the picture: {}", label, unlike)
                                    : std::format("{}: clean{}", label, alike ? " and alike" : ""));
-        feedback = issues ? "Problems found (each circled in magenta in problems.png; the circles only point, never draw them): " + v.findings : !is_alike ? "It no longer reads as the picture the user picked. " + unlike : "";
+        feedback = issues      ? "Problems found (each circled in magenta in problems.png; the circles only point, never draw them): " + v.findings +
+                                     " Join each loose piece to the border or to a shape of its own colour, or redraw it so it is held; don't drop it or "
+                                     "recolour it."
+                   : !is_alike ? "It no longer reads as the picture the user picked. " + unlike
+                               : "";
         return !issues && is_alike;
     };
     if (base_counts)
@@ -72,7 +82,7 @@ refined refine_until_clean(const project& base, uint32_t item, std::shared_ptr<p
             throw ai_cancelled();
         auto r = request_ai_image(*u, key, parent, cancel);
         apply_ai_result(scratch, *u, r);
-        tidy_locally(scratch, item, 2, nullptr);
+        tidy_locally(scratch, item, 2, nullptr, small_loose);
         if (judge(r, u, std::format("try {}", t + 1)) || t + 1 == tries)
             break;
         if (cancel && cancel->load())
@@ -84,6 +94,7 @@ refined refine_until_clean(const project& base, uint32_t item, std::shared_ptr<p
         {
             next.options.layers = int(palette.size());
             next.words.palette = std::move(palette);
+            next.words.planes = first->words.planes;
         }
         if (v->issues > 0)
         {

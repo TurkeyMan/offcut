@@ -32,6 +32,78 @@ struct nearest_cache
         return best;
     }
 };
+// The drawing's pixels as places in `from`, the nearest colour each, with
+// one-pixel slivers given to their neighbours.
+std::vector<uint8_t> labelled(const raster& drawing, const std::vector<rgb>& from)
+{
+    if (from.size() > 255)
+        throw std::runtime_error("Too many colours to map.");
+    const int w = drawing.width, h = drawing.height;
+    std::vector<uint8_t> label(size_t(w) * h), next;
+    nearest_cache nearest{from, {}};
+    for (size_t p = 0; p < label.size(); ++p)
+        label[p] = uint8_t(nearest(drawing.rgba.data() + p * 4));
+    // An antialiased edge between two colours can be nearest a third: a
+    // sliver a pixel wide along the edge, which would be a thread of card.
+    // Two 3×3 passes give each such pixel to its neighbours' majority.
+    std::vector<int> votes(from.size());
+    for (int pass = 0; pass < 2; ++pass)
+    {
+        next = label;
+        for (int y = 0; y < h; ++y)
+            for (int x = 0; x < w; ++x)
+            {
+                const size_t p = size_t(y) * w + x;
+                std::ranges::fill(votes, 0);
+                for (int dy = -1; dy <= 1; ++dy)
+                    for (int dx = -1; dx <= 1; ++dx)
+                        if (x + dx >= 0 && x + dx < w && y + dy >= 0 && y + dy < h)
+                            ++votes[label[size_t(y + dy) * w + x + dx]];
+                if (votes[label[p]] > 2)
+                    continue;
+                const auto best = std::ranges::max_element(votes) - votes.begin();
+                if (votes[size_t(best)] >= 4)
+                    next[p] = uint8_t(best);
+            }
+        label.swap(next);
+    }
+    return label;
+}
+raster painted(const raster& drawing, const std::vector<uint8_t>& label, const std::vector<rgb>& to)
+{
+    raster out{drawing.width, drawing.height, std::vector<uint8_t>(label.size() * 4)};
+    for (size_t p = 0; p < label.size(); ++p)
+    {
+        const auto& c = to[label[p]];
+        out.rgba[p * 4] = c[0], out.rgba[p * 4 + 1] = c[1], out.rgba[p * 4 + 2] = c[2], out.rgba[p * 4 + 3] = 255;
+    }
+    return out;
+}
+// The area (joined pixels of one label) holding `seed`; `seen` marks it.
+std::vector<size_t> area_at(const std::vector<uint8_t>& label, int w, int h, size_t seed, std::vector<uint8_t>& seen)
+{
+    std::vector<size_t> area{seed};
+    seen[seed] = 1;
+    for (size_t i = 0; i < area.size(); ++i)
+    {
+        const size_t p = area[i];
+        const auto visit = [&](size_t q)
+        {
+            if (!seen[q] && label[q] == label[seed])
+                seen[q] = 1, area.push_back(q);
+        };
+        const int x = int(p % size_t(w)), y = int(p / size_t(w));
+        if (x > 0)
+            visit(p - 1);
+        if (x + 1 < w)
+            visit(p + 1);
+        if (y > 0)
+            visit(p - size_t(w));
+        if (y + 1 < h)
+            visit(p + size_t(w));
+    }
+    return area;
+}
 }  // namespace
 std::vector<drawing_colour> drawing_colours(const raster& drawing, const depth_field* depth, size_t most)
 {
@@ -176,6 +248,35 @@ std::vector<drawing_colour> drawing_colours(const raster& drawing, const depth_f
             o.nearness = near_sum[c] / double(near_n[c]);
     }
     std::ranges::stable_sort(out, [](const drawing_colour& a, const drawing_colour& b) { return a.share > b.share; });
+    // The areas, on the labels a plan is applied with: 0.2% of the picture
+    // or more, the twelve largest of a colour.
+    for (size_t c = 0; c < out.size(); ++c)
+        colours[c] = out[c].colour;
+    const auto labels = labelled(drawing, colours);
+    std::vector<uint8_t> taken(labels.size());
+    for (size_t p = 0; p < labels.size(); ++p)
+    {
+        if (taken[p])
+            continue;
+        const auto pixels = area_at(labels, w, h, p, taken);
+        if (pixels.size() * 500 < labels.size())
+            continue;
+        int x0 = w, y0 = h, x1 = 0, y1 = 0;
+        for (const size_t q : pixels)
+        {
+            const int x = int(q % size_t(w)), y = int(q / size_t(w));
+            x0 = std::min(x0, x), x1 = std::max(x1, x + 1), y0 = std::min(y0, y), y1 = std::max(y1, y + 1);
+        }
+        out[labels[p]].areas.push_back({double(pixels.size()) / double(labels.size()), double(x0) / w, double(y0) / h, double(x1) / w, double(y1) / h, p});
+    }
+    for (auto& o : out)
+    {
+        std::ranges::stable_sort(o.areas, [](const auto& a, const auto& b) { return a.share > b.share; });
+        if (o.areas.size() > 12)
+            o.areas.resize(12);
+        if (o.areas.size() == 1)
+            o.areas.clear();
+    }
     return out;
 }
 std::string drawing_colours_json(const std::vector<drawing_colour>& colours)
@@ -189,6 +290,14 @@ std::string drawing_colours_json(const std::vector<drawing_colour>& colours)
                            i ? "," : "", i + 1, c.colour[0], c.colour[1], c.colour[2], c.share * 100, c.x, c.y, c.left, c.top, c.right, c.bottom, c.pieces);
         if (c.nearness >= 0)
             out += std::format(",\"nearness\":{:.2f}", c.nearness);
+        if (!c.areas.empty())
+        {
+            out += ",\"areas\":[";
+            for (size_t k = 0; k < c.areas.size(); ++k)
+                out += std::format("{}{{\"id\":\"c{}{}\",\"share_percent\":{:.1f},\"extent\":[{:.2f},{:.2f},{:.2f},{:.2f}]}}", k ? "," : "", i + 1,
+                                   char('a' + k), c.areas[k].share * 100, c.areas[k].left, c.areas[k].top, c.areas[k].right, c.areas[k].bottom);
+            out += "]";
+        }
         out += "}";
     }
     return out + "]";
@@ -197,44 +306,7 @@ raster recolour(const raster& drawing, const std::vector<rgb>& from, const std::
 {
     if (!drawing.valid() || from.empty() || from.size() != to.size())
         throw std::runtime_error("The colour map doesn't match.");
-    if (from.size() > 255)
-        throw std::runtime_error("Too many colours to map.");
-    const int w = drawing.width, h = drawing.height;
-    std::vector<uint8_t> label(size_t(w) * h), next;
-    nearest_cache nearest{from, {}};
-    for (size_t p = 0; p < label.size(); ++p)
-        label[p] = uint8_t(nearest(drawing.rgba.data() + p * 4));
-    // An antialiased edge between two colours can be nearest a third: a
-    // sliver a pixel wide along the edge, which would be a thread of card.
-    // Two 3×3 passes give each such pixel to its neighbours' majority.
-    std::vector<int> votes(from.size());
-    for (int pass = 0; pass < 2; ++pass)
-    {
-        next = label;
-        for (int y = 0; y < h; ++y)
-            for (int x = 0; x < w; ++x)
-            {
-                const size_t p = size_t(y) * w + x;
-                std::ranges::fill(votes, 0);
-                for (int dy = -1; dy <= 1; ++dy)
-                    for (int dx = -1; dx <= 1; ++dx)
-                        if (x + dx >= 0 && x + dx < w && y + dy >= 0 && y + dy < h)
-                            ++votes[label[size_t(y + dy) * w + x + dx]];
-                if (votes[label[p]] > 2)
-                    continue;
-                const auto best = std::ranges::max_element(votes) - votes.begin();
-                if (votes[size_t(best)] >= 4)
-                    next[p] = uint8_t(best);
-            }
-        label.swap(next);
-    }
-    raster out{w, h, std::vector<uint8_t>(label.size() * 4)};
-    for (size_t p = 0; p < label.size(); ++p)
-    {
-        const auto& c = to[label[p]];
-        out.rgba[p * 4] = c[0], out.rgba[p * 4 + 1] = c[1], out.rgba[p * 4 + 2] = c[2], out.rgba[p * 4 + 3] = 255;
-    }
-    return out;
+    return painted(drawing, labelled(drawing, from), to);
 }
 }  // namespace offcut
 namespace offcut
@@ -243,10 +315,17 @@ raster apply_approach(const raster& drawing, const composition_plan& plan, const
 {
     if (a.layer_of.size() != plan.colours.size())
         throw std::runtime_error("The approach doesn't map the drawing's colours.");
-    std::vector<rgb> to;
-    for (const int l : a.layer_of)
-        to.push_back(a.cards.at(size_t(l)));
-    return recolour(drawing, plan.colours, to);
+    // Pixels as layers: each colour's, then the areas placed apart.
+    const auto label = labelled(drawing, plan.colours);
+    std::vector<uint8_t> layer(label.size());
+    for (size_t p = 0; p < label.size(); ++p)
+        layer[p] = uint8_t(a.layer_of[label[p]]);
+    std::vector<uint8_t> seen(label.size());
+    for (size_t i = 0; i < a.area_layer.size() && i < plan.areas.size(); ++i)
+        if (const auto& area = plan.areas[i]; a.area_layer[i] >= 0 && area.seed < label.size() && label[area.seed] == area.colour && !seen[area.seed])
+            for (const size_t p : area_at(label, drawing.width, drawing.height, area.seed, seen))
+                layer[p] = uint8_t(a.area_layer[i]);
+    return painted(drawing, layer, a.cards);
 }
 std::string approach_instructions(const composition_plan& plan, const composition_approach& a)
 {

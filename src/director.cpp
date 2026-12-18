@@ -557,7 +557,7 @@ std::string composition_schema()
 }
 std::string likeness_schema()
 {
-    const auto item = object_schema({{"item", str_schema()}, {"identifiable", R"({"type":"boolean"})"}, {"note", str_schema()}});
+    const auto item = object_schema({{"item", str_schema()}, {"identifiable", R"({"type":"boolean"})"}, {"cut_off", R"({"type":"boolean"})"}, {"note", str_schema()}});
     return object_schema({{"items", array_schema(item)}, {"same_scene", R"({"type":"boolean"})"}, {"scene_note", str_schema()}, {"fix", str_schema()}});
 }
 bool flag(const json_value& n)
@@ -579,8 +579,16 @@ composition_plan validate_composition_plan(std::string_view json, const std::vec
     plan.json = std::string(json);
     plan.scene = nonempty(root, "scene");
     plan.composition = nonempty(root, "composition");
-    for (const auto& c : colours)
-        plan.colours.push_back(c.colour);
+    std::map<std::string, size_t> area_ids;
+    for (size_t i = 0; i < colours.size(); ++i)
+    {
+        plan.colours.push_back(colours[i].colour);
+        for (size_t k = 0; k < colours[i].areas.size(); ++k)
+        {
+            area_ids[std::format("c{}{}", i + 1, char('a' + k))] = plan.areas.size();
+            plan.areas.push_back({int(i), colours[i].areas[k].seed});
+        }
+    }
     const auto& items = array(field(root, "items"));
     if (items.empty() || items.size() > 8)
         invalid("name between one and eight key items");
@@ -618,17 +626,29 @@ composition_plan validate_composition_plan(std::string_view json, const std::vec
             }
         out.layer_of.assign(colours.size(), -1);
         out.hole.assign(colours.size(), 0);
+        out.area_layer.assign(plan.areas.size(), -1);
         for (const auto& u : array(field(a, "colours")))
         {
             properties(u, {"id", "layer", "as"});
             const auto id = text(u, "id");
+            const auto area = area_ids.find(id);
             size_t index = 0;
-            if (id.size() < 2 || id[0] != 'c' || id.find_first_not_of("0123456789", 1) != std::string::npos ||
+            if (area != area_ids.end())
+                ;
+            else if (id.size() < 2 || id.size() > 4 || id[0] != 'c' || id.find_first_not_of("0123456789", 1) != std::string::npos ||
                 (index = size_t(std::stoul(id.substr(1)))) < 1 || index > colours.size())
                 invalid(std::format("in \"{}\", {} is not one of the listed colour ids", out.title, id));
             const int layer = integer(field(u, "layer"));
             if (layer < 1 || layer > int(out.layers.size()))
                 invalid(std::format("in \"{}\", {} maps to layer {}, which it doesn't have", out.title, id, layer));
+            if (area != area_ids.end())
+            {
+                auto& at = out.area_layer[area->second];
+                if (at >= 0)
+                    invalid(std::format("in \"{}\", {} is mapped twice", out.title, id));
+                at = layer - 1;
+                continue;
+            }
             if (out.layer_of[index - 1] >= 0)
                 invalid(std::format("in \"{}\", {} is mapped twice", out.title, id));
             out.layer_of[index - 1] = layer - 1;
@@ -638,7 +658,7 @@ composition_plan validate_composition_plan(std::string_view json, const std::vec
             if (out.layer_of[i] < 0)
                 invalid(std::format("in \"{}\", colour c{} isn't mapped; map every listed colour", out.title, i + 1));
         for (int l = 1; l < int(out.layers.size()); ++l)  // layer 1 has the frame
-            if (std::ranges::find(out.layer_of, l) == out.layer_of.end())
+            if (std::ranges::find(out.layer_of, l) == out.layer_of.end() && std::ranges::find(out.area_layer, l) == out.area_layer.end())
                 invalid(std::format("in \"{}\", no colour shows layer {}; every layer behind the first needs at least one, or use fewer layers", out.title, l + 1));
         for (const auto& h : array(field(a, "holes")))
         {
@@ -653,7 +673,7 @@ composition_plan validate_composition_plan(std::string_view json, const std::vec
     }
     for (size_t i = 0; i < plan.approaches.size(); ++i)
         for (size_t j = i + 1; j < plan.approaches.size(); ++j)
-            if (plan.approaches[i].layer_of == plan.approaches[j].layer_of && plan.approaches[i].changes == plan.approaches[j].changes)
+            if (plan.approaches[i].layer_of == plan.approaches[j].layer_of && plan.approaches[i].area_layer == plan.approaches[j].area_layer && plan.approaches[i].changes == plan.approaches[j].changes)
                 invalid(std::format("approaches {} and {} are the same; make each solve the picture differently", i + 1, j + 1));
     return plan;
 }
@@ -666,9 +686,10 @@ likeness_verdict validate_likeness(std::string_view json)
     v.same_scene = flag(field(root, "same_scene"));
     for (const auto& i : array(field(root, "items")))
     {
-        properties(i, {"item", "identifiable", "note"});
-        if (!flag(field(i, "identifiable")))
-            v.lost.push_back(nonempty(i, "item") + (text(i, "note").empty() ? "" : ": " + text(i, "note")));
+        properties(i, {"item", "identifiable", "cut_off", "note"});
+        const bool cut = flag(field(i, "cut_off"));
+        if (!flag(field(i, "identifiable")) || cut)
+            v.lost.push_back(nonempty(i, "item") + (cut ? " (cut off by the frame)" : "") + (text(i, "note").empty() ? "" : ": " + text(i, "note")));
     }
     // Offcut decides from the answers, not a pass the model might give
     // while naming a lost item.

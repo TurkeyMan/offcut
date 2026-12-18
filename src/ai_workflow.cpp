@@ -292,7 +292,33 @@ prepared_ai_upload prepare_refinement(const project& p, uint32_t item, uint32_t 
     assemble(out);
     return out;
 }
+banding request_bands(const prepared_ai_upload& u)
+{
+    const auto x = u.endpoint.size.find('x');
+    if (u.images.empty() || x == std::string::npos)
+        return {};
+    return bands_for(u.width, u.height, std::atoi(u.endpoint.size.c_str()), std::atoi(u.endpoint.size.c_str() + x + 1));
+}
+namespace
+{
+void assemble_words(prepared_ai_upload&);
+}
 void assemble(prepared_ai_upload& u)
+{
+    const auto bands = request_bands(u);
+    if (bands.needed())
+        u.words.width = bands.w, u.words.height = bands.h;  // the picture's part of the canvas
+    assemble_words(u);
+    constexpr std::string_view told = "The plain grey bands";
+    if (bands.needed() && !u.prompt.contains(told))
+        u.prompt += std::format("\n{} at the {} are not part of the picture; they only fill the canvas. Return the same canvas, {} × {} pixels, with the "
+                                "same plain grey bands in the same places, and draw the whole picture, its border included, between them. Don't zoom in, "
+                                "move or crop it, and draw nothing on the bands.",
+                                told, bands.w != bands.width ? "left and right" : "top and bottom", bands.width, bands.height);
+}
+namespace
+{
+void assemble_words(prepared_ai_upload& u)
 {
     if (!u.resend.empty())
     {
@@ -321,6 +347,7 @@ void assemble(prepared_ai_upload& u)
     u.prompt_files = a.files;
     u.palette = a.palette;
 }
+}  // namespace
 void set_ai_instructions(prepared_ai_upload& u, const std::string& text)
 {
     u.words.instructions = text;

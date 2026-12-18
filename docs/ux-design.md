@@ -618,7 +618,10 @@ After the user picks a composition in Describe, and a planning model is set, the
 - **Each approach** is applied by Offcut at the drawing's resolution (`planned_base`) and built.
   - If that result is clean and alike, it is shown as it is, and nothing is drawn.
   - Otherwise the illustrator redraws from it, following the approach (`approach_instructions`), for at most three tries.
-- **Likeness** (`director-likeness.txt`). Each clean result is built and shown with the pick. It passes only if the scene is the same and every key item is still identifiable. A failure goes back to the illustrator with what to change.
+- **Areas.** A colour with separate areas (a garland and an envelope in one yellow) lists each area, and the plan can put an area on a layer of its own.
+- **Loose pieces** over 0.1% of the picture count as problems in this round and go back to the illustrator to be joined. They are not moved back a layer, where they would take that layer's colour.
+- **Bands.** A picture that isn't the shape the model draws in is sent with plain grey bands, which are taken off the reply. Cropping the reply instead cut off the sides, more on every redraw.
+- **Likeness** (`director-likeness.txt`). Each clean result is built and shown with the pick. It passes only if the scene is the same, and every key item is still identifiable and not cut off. A failure goes back to the illustrator with what to change.
 - **The round shows** only the results that are clean and alike. If none are, it shows the best of them.
 - **Without a planning model,** or if planning fails, the round uses Offcut's four fixed ways.
 

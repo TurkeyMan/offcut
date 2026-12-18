@@ -20,5 +20,7 @@ The approach this version took: {approach}
 
 Judge the second image as someone who has never seen the first would see it:
 - For each key item: is it there, and could they point at it and name it? An item that has merged into its background, lost its silhouette, become an unrecognisable block, or vanished fails.
+- cut_off: true when the frame cuts off a part of the item that the first image shows whole, such as a figure's side, an eye or a hand. An item the first image already cuts in the same place is not cut off.
+- Colours may change, but a part must still belong to its item. A robot's ear that has taken the colour of the garland behind it, or a band half in one colour and half in another's, reads as a mistake: that item is not identifiable.
 - Is it the same scene with the same composition: the same things in roughly the same places, the same framing and viewpoint? Moved, simplified or restyled is fine; a different scene is not.
-The version passes only if every key item is identifiable and the scene is the same. When it fails, say exactly what to change so it passes, as direct instructions for an illustrator redrawing it (which item, what is wrong, what to draw instead), keeping within the approach.
+The version passes only if every key item is identifiable, none is cut off, and the scene is the same. When it fails, say exactly what to change so it passes, as direct instructions for an illustrator redrawing it (which item, what is wrong, what to draw instead), keeping within the approach.

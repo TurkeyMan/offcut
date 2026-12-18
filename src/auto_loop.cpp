@@ -654,12 +654,12 @@ project planned_base(const project& from, uint32_t item, uint32_t version, const
     made.image = apply_approach(v->image, plan, approach);
     made.task = "Plan: " + approach.title;
     made.palette = palette_text(approach.cards);
-    made.plan = plan.json;
     made.style = v->style;
     made.notes = v->notes;
     made.created = now_iso();
     made.explanation = approach.idea;
     const auto id = add_version(l, std::move(made));
+    p.options.connect = false;  // a loose piece is a problem to solve, not to move back unseen
     const auto checked = rebuild_sheets(p);
     auto* t = find_version(item_of(p, item), id);
     t->issues = checked.count();
@@ -746,7 +746,7 @@ pick_review review_pick(project& p, uint32_t item, const auto_roles::director_ca
     }
     return out;
 }
-int tidy_locally(project& p, uint32_t item, int passes, std::string* said)
+int tidy_locally(project& p, uint32_t item, int passes, std::string* said, double loose_limit)
 {
     int added = 0;
     for (int pass = 0; pass < passes; ++pass)
@@ -773,11 +773,15 @@ int tidy_locally(project& p, uint32_t item, int passes, std::string* said)
         int id = 0;
         const auto add = [&](const char* op)
         {
-            ops += std::format("{}{{\"op\":\"{}\",\"target\":\"m{}\"}}", id ? "," : "", op, id + 1);
+            ops += std::format("{}{{\"op\":\"{}\",\"target\":\"m{}\"}}", ops.size() > 1 ? "," : "", op, id + 1);
             ++id;
         };
+        const double canvas = double(in.image.width) * in.image.height;
         for (size_t i = 0; i < found.floating.size() && id < 200; ++i)
-            add("push_back");
+            if (double(found.floating[i].pixels) <= loose_limit * canvas)
+                add("push_back");
+            else
+                ++id;
         for (size_t i = 0; i < found.thin.size() && id < 200; ++i)
             add(pass ? "remove" : "thicken");
         in.ops = ops + "]";

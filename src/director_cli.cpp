@@ -126,7 +126,7 @@ int plan_round_command(int argc, char** argv)
         throw std::runtime_error("Set both 'Plans with' and 'Draws with' entries in Settings → AI providers.");
     const auto out = from_utf8(argv[3]);
     std::filesystem::create_directories(out);
-    const auto image = read_image(from_utf8(argv[2])).image;
+    const auto image = read_image(from_utf8(argv[2]), 2048).image;
     project p;
     p.name = "Plan round";
     p.options = new_project_options(image);

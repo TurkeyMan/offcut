@@ -149,7 +149,10 @@ raster mark_problems(const raster& drawing, const validation&, int canvas_w, int
 // surroundings. Each pass that changes anything is a new version, checked;
 // at most `passes`. Returns how many versions it added; `said` gets what
 // was done, in words.
-int tidy_locally(project&, uint32_t item, int passes = 2, std::string* said = nullptr);
+// With `loose_limit`, only floating pieces up to that share of the picture are
+// moved back: a larger one is part of the picture, and on the layer behind it
+// would take that layer's colour, so it stays an issue to redraw.
+int tidy_locally(project&, uint32_t item, int passes = 2, std::string* said = nullptr, double loose_limit = 1);
 // Describe's check of a picked drawing: the director judges it (depth,
 // show-throughs, likeness) with Offcut's numbered marks, before anything is
 // tidied or redrawn. Its local ops are applied as a "Director's fix" version.

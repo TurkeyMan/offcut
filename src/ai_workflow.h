@@ -2,6 +2,7 @@
 #include <filesystem>
 #include "ai_client.h"
 #include "ai_provider.h"
+#include "versions.h"
 #include "project.h"
 #include "prompts.h"
 #include "transform.h"
@@ -23,7 +24,7 @@ struct prepared_ai_upload
     std::string resend;          // Try again: the version's own prompt, sent as it was
     uint32_t item = 0;           // the item (layer id) a refinement adds to; 0: Reimagine makes an AI illustration
     uint32_t parent = 0;         // the version refined
-    std::vector<ai_image> images;  // exactly what is uploaded: the input first
+    std::vector<ai_image> images;  // what is uploaded: the input first (with bands, when request_bands says)
     raster composition;          // Reimagine: version 0 of the new item
     int width = 0, height = 0;   // the input image's size
     double frame_width_mm = 0, frame_height_mm = 0;
@@ -57,6 +58,10 @@ void set_ai_instructions(prepared_ai_upload&, const std::string&);
 // The provider entry: endpoint, output size and, for refinements where the
 // model takes it, input_fidelity high.
 void choose_ai_account(prepared_ai_upload&, const ai_account&);
+// The bands a request's picture needs to fit the shape the model draws in;
+// none for a fresh drawing. assemble tells the model about them, and
+// request_ai_image adds them and takes them off the reply.
+banding request_bands(const prepared_ai_upload&);
 struct ai_result
 {
     raster image;

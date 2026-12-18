@@ -47,6 +47,23 @@ raster paint_changes(const raster& drawing, const raster& before, const raster& 
 // The size a whole-frame drawing is kept at: the frame's proportions, as
 // many pixels as the drawing has (at most 2048 on the long side).
 std::pair<int, int> drawing_size(const raster& drawing, double width_mm, double height_mm);
+// Image models draw in a few fixed shapes (3:2, 2:3, square). A picture of
+// another shape is sent with plain grey bands making up the difference, and
+// the bands are taken off what comes back: cropping the reply instead lost
+// the picture's sides, more on every redraw.
+struct banding
+{
+    int width = 0, height = 0;         // the whole canvas, as the model draws it
+    int x = 0, y = 0, w = 0, h = 0;    // where the picture is in it
+    bool needed() const { return w != width || h != height; }
+};
+// Where a picture pw × ph sits in a canvas of the given size; shapes within
+// 2% of each other need no bands.
+banding bands_for(int pw, int ph, int width, int height);
+raster add_bands(const raster& picture, const banding&);
+// The picture out of a reply. The bands' edges are looked for (a model can
+// shift them a little); where there are none, they are taken as asked for.
+raster trim_bands(const raster& reply, const banding&);
 // Keeps an instruction at the front of the project's recent ten.
 void remember_instruction(project&, const std::string&);
 }  // namespace offcut

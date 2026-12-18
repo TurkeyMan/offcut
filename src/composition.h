@@ -22,6 +22,15 @@ struct drawing_colour
     double left = 0, top = 0, right = 1, bottom = 1;  // its extent, 0..1
     int pieces = 0;                                  // separate areas of it worth a mention
     double nearness = -1;                            // 0 the farthest, 1 the nearest; -1 unknown
+    // Its separate areas worth placing on their own, when it has more than
+    // one: a garland and an envelope in one yellow can be at different depths.
+    struct area
+    {
+        double share = 0;
+        double left = 0, top = 0, right = 1, bottom = 1;
+        size_t seed = 0;  // a pixel of it
+    };
+    std::vector<area> areas;
 };
 // The drawing's flat colours, largest first: shades within a few steps of each
 // other are one colour, antialiased edges belong to their neighbours, and
@@ -44,6 +53,8 @@ struct composition_approach
     // hole through the nearer layers rather than card shaped on its own.
     std::vector<int> layer_of;
     std::vector<uint8_t> hole;
+    // Areas placed apart from their colour (composition_plan::areas), or -1.
+    std::vector<int> area_layer;
     std::vector<std::string> holes, supports;  // in words
     std::string changes;                       // for the illustrator
 };
@@ -53,6 +64,12 @@ struct composition_plan
     std::vector<concept_item> items;
     std::vector<composition_approach> approaches;  // four
     std::vector<rgb> colours;                      // the drawing's colours the maps are of
+    struct area
+    {
+        int colour = 0;
+        size_t seed = 0;  // a pixel of it, in the drawing planned
+    };
+    std::vector<area> areas;
     std::string json;
 };
 // The likeness check of one result.

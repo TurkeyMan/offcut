@@ -1,6 +1,7 @@
 #include "versions.h"
 #include <cstring>
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <stdexcept>
 namespace offcut
@@ -143,6 +144,72 @@ std::vector<std::string> thread_requests(const layer& l, uint32_t id)
             s += ": “" + v->instructions + "”";
         out.push_back(std::move(s));
     }
+    return out;
+}
+namespace
+{
+constexpr uint8_t band_grey = 128;
+}
+banding bands_for(int pw, int ph, int width, int height)
+{
+    banding b{width, height, 0, 0, width, height};
+    if (pw <= 0 || ph <= 0 || width <= 0 || height <= 0)
+        return b;
+    const double picture = double(pw) / ph, canvas = double(width) / height;
+    if (std::abs(picture / canvas - 1) <= .02)
+        return b;
+    if (picture < canvas)
+        b.w = std::clamp(int(std::lround(height * picture)), 1, width), b.x = (width - b.w) / 2;
+    else
+        b.h = std::clamp(int(std::lround(width / picture)), 1, height), b.y = (height - b.h) / 2;
+    return b;
+}
+raster add_bands(const raster& picture, const banding& b)
+{
+    raster out{b.width, b.height, std::vector<uint8_t>(size_t(b.width) * b.height * 4, band_grey)};
+    for (size_t p = 3; p < out.rgba.size(); p += 4)
+        out.rgba[p] = 255;
+    const auto inner = fit_raster(picture, b.w, b.h);
+    for (int y = 0; y < b.h; ++y)
+        std::memcpy(out.rgba.data() + (size_t(b.y + y) * b.width + b.x) * 4, inner.rgba.data() + size_t(y) * b.w * 4, size_t(b.w) * 4);
+    return out;
+}
+raster trim_bands(const raster& reply, const banding& b)
+{
+    if (!reply.valid() || !b.needed())
+        return reply;
+    const int w = reply.width, h = reply.height;
+    const auto grey = [&](int x, int y)
+    {
+        const auto* p = reply.rgba.data() + (size_t(y) * w + x) * 4;
+        return std::ranges::all_of(std::array{p[0], p[1], p[2]}, [](int v) { return std::abs(v - int(band_grey)) <= 24; }) &&
+               std::max({p[0], p[1], p[2]}) - std::min({p[0], p[1], p[2]}) <= 16;
+    };
+    const bool sides = b.w != b.width;
+    const int along = sides ? w : h, across = sides ? h : w;
+    const double scale = double(along) / (sides ? b.width : b.height);
+    // How deep the band is from one end; as asked for when it can't be told.
+    const auto depth = [&](bool far_end, double asked)
+    {
+        int n = 0;
+        for (; n < along / 2; ++n)
+        {
+            const int at = far_end ? along - 1 - n : n;
+            int like = 0;
+            for (int i = 0; i < across; ++i)
+                like += sides ? grey(at, i) : grey(i, at);
+            if (like * 100 < across * 85)
+                break;
+        }
+        return n >= asked * .4 && n <= asked * 1.6 ? n : int(std::lround(asked));
+    };
+    const int before = depth(false, (sides ? b.x : b.y) * scale);
+    const int after = depth(true, (sides ? b.width - b.x - b.w : b.height - b.y - b.h) * scale);
+    const int x0 = sides ? before : 0, y0 = sides ? 0 : before;
+    const int cw = std::max(1, sides ? w - before - after : w), ch = std::max(1, sides ? h : h - before - after);
+    raster out{cw, ch, std::vector<uint8_t>(size_t(cw) * ch * 4)};
+    for (int y = 0; y < ch; ++y)
+        std::memcpy(out.rgba.data() + size_t(y) * cw * 4, reply.rgba.data() + (size_t(y0 + y) * w + x0) * 4, size_t(cw) * 4);
     return out;
 }
 std::pair<int, int> drawing_size(const raster& drawing, double width_mm, double height_mm)
