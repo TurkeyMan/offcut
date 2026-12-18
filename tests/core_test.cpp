@@ -1878,6 +1878,79 @@ int main(int argc, char** argv)
                                         v->issues, review.fixed, v->task, t.cuts.size(), v->findings)
                                 .c_str());
                 }
+                {
+                    // A local fix keeps the drawing's resolution: the same thin
+                    // stroke in a drawing three times the sheets' grid. The fix
+                    // is painted onto it; what it didn't touch keeps the
+                    // drawing's own pixels (antialiased, off-palette shades).
+                    project t;
+                    t.options.layers = 3;
+                    const auto pal = default_palette(3);
+                    const auto g = dimensions(t.options);
+                    const int k = 3, w = g.w * k, h = g.h * k;
+                    raster drawing{w, h, std::vector<uint8_t>(size_t(w) * h * 4, 255)};
+                    for (int y = 0; y < h; ++y)
+                        for (int x = 0; x < w; ++x)
+                        {
+                            auto c = border(x / k, y / k, g) ? pal[0] : (x / k >= g.w / 2 && x / k < g.w / 2 + 3) ? pal[1] : pal[2];
+                            if (x % 7 == 0 && c == pal[2])
+                                c[0] = uint8_t(c[0] ^ 1);  // a shade a snap would lose
+                            std::copy(c.begin(), c.end(), drawing.rgba.begin() + (size_t(y) * w + x) * 4);
+                        }
+                    auto u = prepare_describe(t, "a stroke");
+                    u.palette = palette_text(pal);
+                    u.composition = drawing;
+                    ai_result made;
+                    made.image = drawing;
+                    const int index = apply_ai_result(t, u, made);
+                    const auto item = t.layers[size_t(index)].id;
+                    const int before = find_version(t.layers[size_t(index)], t.layers[size_t(index)].version)->issues;
+                    const auto critic = [&](const director_input&, const std::filesystem::path&, const std::atomic_bool*)
+                    {
+                        director_reply r;
+                        r.json = R"({"verdict":"fix_local","explain":"Widened.","local_ops":[{"op":"thicken","target":"m1","sheet":null,"colour":null,"count":null,"width_mm":3}],"refine":null,"plan_patch":[]})";
+                        return r;
+                    };
+                    review_pick(t, item, critic, "a plain test", std::filesystem::temp_directory_path(), nullptr);
+                    const auto& l = t.layers[size_t(t.find_layer(item))];
+                    const auto* v = find_version(l, l.version);
+                    size_t same = 0, checked = 0;
+                    for (int y = h / 4; y < 3 * h / 4; ++y)
+                        for (int x = w / 8; x < w / 3; ++x)
+                        {
+                            ++checked;
+                            const size_t p = (size_t(y) * w + x) * 4;
+                            same += std::equal(drawing.rgba.begin() + p, drawing.rgba.begin() + p + 3, v->image.rgba.begin() + p);
+                        }
+                    require(v->task == "Director's fix" && v->image.width == w && v->image.height == h && v->issues < before && same == checked,
+                            std::format("A local fix lost the drawing's resolution: {}×{} (drawing {}×{}), {} issues (were {}), {} of {} untouched pixels kept",
+                                        v->image.width, v->image.height, w, h, v->issues, before, same, checked)
+                                .c_str());
+                }
+                {
+                    // An edit's new edge is smooth at the drawing's resolution:
+                    // a staircase on the grid comes out as a diagonal, its edge
+                    // moving about a pixel a row, not a cell's width at a time.
+                    const int gw = 16, k = 4;
+                    raster before{gw, gw, std::vector<uint8_t>(size_t(gw) * gw * 4, 255)}, after = before;
+                    for (int y = 0; y < gw; ++y)
+                        for (int x = 0; x < gw; ++x)
+                            if (x < y)
+                                after.rgba[(size_t(y) * gw + x) * 4] = 0;
+                    const raster big{gw * k, gw * k, std::vector<uint8_t>(size_t(gw * k) * gw * k * 4, 255)};
+                    const auto painted = paint_changes(big, before, after);
+                    int worst = 0, last = -1;
+                    for (int y = k; y < (gw - 1) * k; ++y)
+                    {
+                        int edge = 0;
+                        while (edge < gw * k && painted.rgba[(size_t(y) * gw * k + edge) * 4] == 0)
+                            ++edge;
+                        if (last >= 0)
+                            worst = std::max(worst, std::abs(edge - last));
+                        last = edge;
+                    }
+                    require(worst <= 2, std::format("A painted edit's edge steps {} px a row (a staircase)", worst).c_str());
+                }
                 // Four takes, each its own look and palette (a colour per layer).
                 const auto takes = prepare_describe_options(d, "a lighthouse");
                 require(takes.size() == 4, "Describe should offer four takes");

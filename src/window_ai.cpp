@@ -837,10 +837,12 @@ void editor_window::pick_option(int i, bool stop)
     auto result = o->results[size_t(i)];
     if (o->round != choose_round::fixes)
     {
-        // A take or composition is the whole frame: fitted to the working
-        // canvas, it's the item's picture and draft.
-        const auto g = dimensions(p->options);
-        result.image = fit_raster(result.image, g.w, g.h);
+        // A take or composition is the whole frame: fitted to the frame's
+        // proportions at its own resolution, it's the item's picture and
+        // draft. (At the sheets' grid it was soft, and the image model, given
+        // it to refine, drew its blur and steps back in.)
+        const auto [w, h] = drawing_size(result.image, p->options.width_mm, p->options.height_mm);
+        result.image = fit_raster(result.image, w, h);
         upload->composition = result.image;
     }
     const auto round = o->round;

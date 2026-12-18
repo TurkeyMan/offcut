@@ -437,7 +437,8 @@ int apply_ai_result(project& p, const prepared_ai_upload& u, const ai_result& r)
                 item.derived_from = it->id;
         for (auto& l : p.layers)
             l.visible = false;
-        item.transform.mm_per_pixel = 1 / working_scale(p.options);
+        // It fills the frame, at whatever resolution it was kept.
+        item.transform.mm_per_pixel = p.options.width_mm / std::max(1, item.image.width);
         item.transform.x_mm = item.image.width * item.transform.mm_per_pixel / 2;
         item.transform.y_mm = item.image.height * item.transform.mm_per_pixel / 2;
         item.transform.crop = full_crop(item.image);

@@ -39,6 +39,14 @@ std::vector<version_cell> version_layout(const layer&);
 std::vector<std::string> thread_requests(const layer&, uint32_t id);
 // Cover-crops and resamples (area average) to exactly w × h.
 raster fit_raster(const raster&, int w, int h);
+// A local edit made on the sheets' working grid (`before` to `after`, both
+// the same size, `drawing` cover-cropped to it), painted onto the drawing at
+// its own resolution: what the edit didn't change keeps the drawing's own
+// pixels, and what it did is drawn with smooth edges, not the grid's steps.
+raster paint_changes(const raster& drawing, const raster& before, const raster& after);
+// The size a whole-frame drawing is kept at: the frame's proportions, as
+// many pixels as the drawing has (at most 2048 on the long side).
+std::pair<int, int> drawing_size(const raster& drawing, double width_mm, double height_mm);
 // Keeps an instruction at the front of the project's recent ten.
 void remember_instruction(project&, const std::string&);
 }  // namespace offcut

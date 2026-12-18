@@ -1,4 +1,5 @@
 #include "versions.h"
+#include <cstring>
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
@@ -141,6 +142,88 @@ std::vector<std::string> thread_requests(const layer& l, uint32_t id)
         if (!v->instructions.empty())
             s += ": “" + v->instructions + "”";
         out.push_back(std::move(s));
+    }
+    return out;
+}
+std::pair<int, int> drawing_size(const raster& drawing, double width_mm, double height_mm)
+{
+    const int longest = std::clamp(std::max(drawing.width, drawing.height), 64, 2048);
+    const double aspect = width_mm / std::max(height_mm, 1e-6);
+    return aspect >= 1 ? std::pair{longest, std::max(1, int(std::lround(longest / aspect)))}
+                       : std::pair{std::max(1, int(std::lround(longest * aspect))), longest};
+}
+raster paint_changes(const raster& drawing, const raster& before, const raster& after)
+{
+    if (!drawing.valid() || !after.valid() || before.width != after.width || before.height != after.height)
+        throw std::runtime_error("The edit doesn't match the drawing.");
+    const int w = after.width, h = after.height;
+    if (drawing.width == w && drawing.height == h)
+        return after;
+    const auto at = [](const raster& r, int x, int y) { return r.rgba.data() + (size_t(y) * r.width + x) * 4; };
+    // Cells the edit changed, and one cell round them: there the drawing's
+    // own pixels give way, as an edge moved by up to a cell.
+    std::vector<uint8_t> changed(size_t(w) * h), near(size_t(w) * h);
+    bool any = false;
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x)
+            if (std::memcmp(at(before, x, y), at(after, x, y), 3))
+                changed[size_t(y) * w + x] = 1, any = true;
+    if (!any)
+        return drawing;
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x)
+            if (changed[size_t(y) * w + x])
+                for (int dy = -1; dy <= 1; ++dy)
+                    for (int dx = -1; dx <= 1; ++dx)
+                        if (x + dx >= 0 && x + dx < w && y + dy >= 0 && y + dy < h)
+                            near[size_t(y + dy) * w + x + dx] = 1;
+    raster out = drawing;
+    // The drawing cover-cropped to the grid, as fit_raster and the sheets do.
+    const double scale = std::max(double(w) / drawing.width, double(h) / drawing.height);
+    const double left = (drawing.width - w / scale) / 2, top = (drawing.height - h / scale) / 2;
+    for (int y = 0; y < drawing.height; ++y)
+    {
+        const double gy = (y + .5 - top) * scale - .5;
+        if (gy < -.5 || gy > h - .5)
+            continue;
+        for (int x = 0; x < drawing.width; ++x)
+        {
+            const double gx = (x + .5 - left) * scale - .5;
+            if (gx < -.5 || gx > w - .5)
+                continue;
+            const int cx = std::clamp(int(std::lround(gx)), 0, w - 1), cy = std::clamp(int(std::lround(gy)), 0, h - 1);
+            if (!near[size_t(cy) * w + cx])
+                continue;
+            // The colour with the most weight among the four cells around
+            // this point (bilinear): edges between flat colours come out as
+            // smooth curves through the cells' centres.
+            const int x0 = std::clamp(int(std::floor(gx)), 0, w - 1), y0 = std::clamp(int(std::floor(gy)), 0, h - 1);
+            const int x1 = std::min(x0 + 1, w - 1), y1 = std::min(y0 + 1, h - 1);
+            const double fx = std::clamp(gx - x0, 0., 1.), fy = std::clamp(gy - y0, 0., 1.);
+            const uint8_t* cells[4] = {at(after, x0, y0), at(after, x1, y0), at(after, x0, y1), at(after, x1, y1)};
+            const double weight[4] = {(1 - fx) * (1 - fy), fx * (1 - fy), (1 - fx) * fy, fx * fy};
+            int best = 0;
+            double best_weight = -1;
+            for (int i = 0; i < 4; ++i)
+            {
+                double sum = 0;
+                for (int j = 0; j < 4; ++j)
+                    if (!std::memcmp(cells[i], cells[j], 3))
+                        sum += weight[j];
+                if (sum > best_weight)
+                    best_weight = sum, best = i;
+            }
+            // Where the edit left this colour as it was, the drawing's own
+            // pixel stays (its antialiasing, its exact shade).
+            bool kept = true;
+            for (int i = 0; i < 4 && kept; ++i)
+                kept = !changed[size_t(i < 2 ? y0 : y1) * w + (i % 2 ? x1 : x0)];
+            if (kept)
+                continue;
+            auto* p = out.rgba.data() + (size_t(y) * drawing.width + x) * 4;
+            std::memcpy(p, cells[best], 3);
+            p[3] = 255;
+        }
     }
     return out;
 }

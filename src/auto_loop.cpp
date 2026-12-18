@@ -280,7 +280,7 @@ bool local_fix(project& p, auto_run& run, const auto_roles& roles, const std::st
     }
     item_version fixed;
     fixed.parent = v->id;
-    fixed.image = result.image;
+    fixed.image = paint_changes(v->image, in.image, result.image);
     fixed.task = "Local fix";
     fixed.palette = palette_text(palette);
     fixed.plan = run.plan;
@@ -594,13 +594,15 @@ raster auto_overlay(const std::vector<cut_layer>& cuts, const validation& v)
 }
 namespace
 {
-// A local edit of the item's current version (`image`, in its palette) as a
-// new version on top of it, rebuilt and checked.
-void add_local_version(project& p, uint32_t item, const item_version& from, raster image, const std::string& task, const std::string& explanation)
+// A local edit of the item's current version (`before` to `after`, on the
+// sheets' grid, in its palette) as a new version on top of it, painted onto
+// the drawing at its own resolution, rebuilt and checked.
+void add_local_version(project& p, uint32_t item, const item_version& from, const raster& before, const raster& after, const std::string& task,
+                       const std::string& explanation)
 {
     item_version made;
     made.parent = from.id;
-    made.image = std::move(image);
+    made.image = paint_changes(from.image, before, after);
     made.task = task;
     made.palette = from.palette;
     made.run = from.run;
@@ -673,7 +675,7 @@ pick_review review_pick(project& p, uint32_t item, const auto_roles::director_ca
             if (!result.applied.empty() && result.image.valid())
             {
                 out.fixed = int(result.applied.size());
-                add_local_version(p, item, *judged, result.image, "Director's fix", out.explain);
+                add_local_version(p, item, *judged, ops.image, result.image, "Director's fix", out.explain);
             }
         }
         catch (const std::exception&)
@@ -723,7 +725,7 @@ int tidy_locally(project& p, uint32_t item, int passes, std::string* said)
             break;
         const auto explanation = std::format("Offcut {} {} {}, no AI.", pass ? "merged" : "tidied", result.applied.size(),
                                              result.applied.size() == 1 ? "piece" : "pieces");
-        add_local_version(p, item, *v, result.image, "Offcut's tidy", explanation);
+        add_local_version(p, item, *v, in.image, result.image, "Offcut's tidy", explanation);
         ++added;
         if (said)
             *said += (said->empty() ? "" : " ") + explanation;

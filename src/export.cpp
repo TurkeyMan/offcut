@@ -2,6 +2,8 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cmath>
+#include <format>
 #include <fstream>
 #include <iomanip>
 #include <sstream>
@@ -67,6 +69,67 @@ void chunk(std::vector<uint8_t>& out, const char* type, const std::vector<uint8_
     be32(out, crc(out.data() + start, data.size() + 4));
 }
 }  // namespace
+// A traced ring of grid corners, smoothed: the middle of each edge (a
+// staircase becomes its diagonal), averaged once with its neighbours, then
+// thinned to the points that matter. No point moves more than about a
+// quarter of a cell, so pieces keep the widths that were checked; straight
+// runs (the frame) stay straight.
+std::vector<std::pair<double, double>> smoothed(const std::vector<std::pair<int, int>>& ring)
+{
+    const size_t n = ring.size();
+    if (n < 4)
+        return {ring.begin(), ring.end()};
+    std::vector<std::pair<double, double>> mid(n), soft(n), out;
+    for (size_t i = 0; i < n; ++i)
+    {
+        const auto& a = ring[i];
+        const auto& b = ring[(i + 1) % n];
+        mid[i] = {(a.first + b.first) / 2., (a.second + b.second) / 2.};
+    }
+    for (size_t i = 0; i < n; ++i)
+    {
+        const auto& a = mid[(i + n - 1) % n];
+        const auto& b = mid[i];
+        const auto& c = mid[(i + 1) % n];
+        soft[i] = {(a.first + 2 * b.first + c.first) / 4, (a.second + 2 * b.second + c.second) / 4};
+    }
+    // Douglas-Peucker on the closed ring, split at its first point and the
+    // point farthest from it.
+    std::vector<uint8_t> keep(n);
+    const auto simplify = [&](auto& self, size_t from, size_t to) -> void
+    {
+        const auto& a = soft[from];
+        const auto& b = soft[to % n];
+        const double dx = b.first - a.first, dy = b.second - a.second, len = std::hypot(dx, dy);
+        double worst = 0;
+        size_t at = from;
+        for (size_t k = from + 1; k < to; ++k)
+        {
+            const auto& p = soft[k % n];
+            const double d = len > 1e-9 ? std::abs(dy * (p.first - a.first) - dx * (p.second - a.second)) / len : std::hypot(p.first - a.first, p.second - a.second);
+            if (d > worst)
+                worst = d, at = k;
+        }
+        if (worst > .2)
+        {
+            keep[at % n] = 1;
+            self(self, from, at);
+            self(self, at, to);
+        }
+    };
+    size_t apex = 0;
+    double far_d = -1;
+    for (size_t k = 1; k < n; ++k)
+        if (const double d = std::hypot(soft[k].first - soft[0].first, soft[k].second - soft[0].second); d > far_d)
+            far_d = d, apex = k;
+    keep[0] = keep[apex] = 1;
+    simplify(simplify, 0, apex);
+    simplify(simplify, apex, n);
+    for (size_t i = 0; i < n; ++i)
+        if (keep[i])
+            out.push_back(soft[i]);
+    return out;
+}
 std::string svg(const cut_layer& c, const transform_options& o)
 {
     validate(o);
@@ -117,14 +180,17 @@ std::string svg(const cut_layer& c, const transform_options& o)
                     }
                 if (next < 0)
                     throw std::runtime_error("Open contour in layer.");
-                if (next != d)
-                    ring.emplace_back(pos % stride, pos / stride);
+                ring.emplace_back(pos % stride, pos / stride);
                 d = next;
             } while (pos != start);
             (void)first_direction;
-            path << 'M' << ring.front().first << ' ' << ring.front().second;
-            for (size_t i = 1; i < ring.size(); ++i)
-                path << 'L' << ring[i].first << ' ' << ring[i].second;
+            const auto points = smoothed(ring);
+            if (points.size() < 3)
+                continue;
+            const auto number = [](double v) { return std::format("{:.2f}", v); };
+            path << 'M' << number(points.front().first) << ' ' << number(points.front().second);
+            for (size_t i = 1; i < points.size(); ++i)
+                path << 'L' << number(points[i].first) << ' ' << number(points[i].second);
             path << 'Z';
         }
     std::ostringstream out;
