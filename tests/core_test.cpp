@@ -1988,6 +1988,59 @@ int main(int argc, char** argv)
                     const auto map = recolour(drawing, {wall, robot, sky, eye}, {sky, sky, sky, robot});
                     require(map.width == w && map.rgba[(size_t(120) * w + 150) * 4 + 1] == robot[1] && map.rgba[(size_t(150) * w + 20) * 4] == sky[0],
                             "A colour map wasn't applied");
+                    // A stand-in planner's plan for those colours: checked, and its
+                    // map applied (the eye a hole showing the light backing).
+                    std::string ids[4];
+                    for (size_t i = 0; i < colours.size(); ++i)
+                        ids[colours[i].colour == wall ? 0 : colours[i].colour == robot ? 1 : colours[i].colour == sky ? 2 : 3] = std::format("c{}", i + 1);
+                    const auto approach = [&](const char* title, int robot_layer)
+                    {
+                        return std::format(R"({{"title":"{}","idea":"Robot near, wall behind.","layers":[{{"what":"frame and robot","card":"#222244"}},{{"what":"wall","card":"#886688"}},{{"what":"sky","card":"#f0e0c0"}}],
+                            "colours":[{{"id":"{}","layer":2,"as":"card"}},{{"id":"{}","layer":{},"as":"card"}},{{"id":"{}","layer":3,"as":"card"}},{{"id":"{}","layer":3,"as":"hole"}}],
+                            "holes":[{{"layer":1,"shows":3,"what":"the eye"}}],"supports":["the robot stands on the frame"],"changes":"Join the robot's feet to the frame."}})",
+                                           title, ids[0], ids[1], robot_layer, ids[2], ids[3]);
+                    };
+                    const auto plan_json = std::format(R"({{"scene":"A robot by a wall.","composition":"The robot centred, the wall across the lower two thirds.",
+                        "items":[{{"item":"robot","where":"centre","reads_as":"its boxy silhouette and one round eye"}}],
+                        "approaches":[{},{},{},{}]}})",
+                                                       approach("Faithful", 1), approach("Robot on the wall", 2), approach("Holes", 1), approach("Bold", 1));
+                    bool same_rejected = false;
+                    try
+                    {
+                        validate_composition_plan(plan_json, colours, 3);
+                    }
+                    catch (const std::exception&)
+                    {
+                        same_rejected = true;  // approaches 1, 3 and 4 are one
+                    }
+                    auto differ = plan_json;
+                    for (const char* t : {"Holes\",\"idea\":\"Robot near, wall behind.\"", "Bold\",\"idea\":\"Robot near, wall behind.\""})
+                        if (const auto at = differ.find(t); at != std::string::npos)
+                            if (const auto c = differ.find("Join the robot's feet", at); c != std::string::npos)
+                                differ.insert(c, t[0] == 'H' ? "Cut the eye wider. " : "Simplify the arms. ");
+                    const auto plan = validate_composition_plan(differ, colours, 3);
+                    const auto& first = plan.approaches.front();
+                    const auto mapped = apply_approach(drawing, plan, first);
+                    const auto px = [&](int x, int y) { return rgb{mapped.rgba[(size_t(y) * w + x) * 4], mapped.rgba[(size_t(y) * w + x) * 4 + 1], mapped.rgba[(size_t(y) * w + x) * 4 + 2]}; };
+                    require(same_rejected && plan.approaches.size() == 4 && plan.items.size() == 1 && px(150, 120) == rgb{0xf0, 0xe0, 0xc0} &&
+                                px(150, 150) == rgb{0x22, 0x22, 0x44} && px(20, 150) == rgb{0x88, 0x66, 0x88} &&
+                                approach_instructions(plan, first).contains("#886688") && approach_instructions(plan, first).contains("boxy silhouette"),
+                            "A composition plan wasn't checked or applied");
+                    bool unmapped_rejected = false;
+                    try
+                    {
+                        auto broken = differ;
+                        broken.replace(broken.find(std::format("{{\"id\":\"{}\"", ids[3])), 2, "{\"x");
+                        validate_composition_plan(broken, colours, 3);
+                    }
+                    catch (const std::exception&)
+                    {
+                        unmapped_rejected = true;
+                    }
+                    const auto kept = validate_likeness(R"({"items":[{"item":"robot","identifiable":true,"note":""}],"same_scene":true,"scene_note":"","fix":""})");
+                    const auto lost = validate_likeness(
+                        R"({"items":[{"item":"robot","identifiable":false,"note":"merged into the wall"}],"same_scene":true,"scene_note":"","fix":"Make the robot a darker layer than the wall."})");
+                    require(unmapped_rejected && kept.pass && !lost.pass && lost.lost.size() == 1 && lost.fix.contains("darker"), "A likeness verdict was misread");
                 }
                 // Four takes, each its own look and palette (a colour per layer).
                 const auto takes = prepare_describe_options(d, "a lighthouse");

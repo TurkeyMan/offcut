@@ -6,6 +6,7 @@
 #include <string>
 #include <vector>
 #include "ai_client.h"
+#include "composition.h"
 #include "prompts.h"
 namespace offcut
 {
@@ -56,6 +57,19 @@ director_reply director_critique(const director_endpoint&, const director_input&
 std::vector<scene_take> director_takes(const director_endpoint&, const std::string& description, int sheets, double width_mm, double height_mm,
                                        double min_width_mm, const std::string& more, const std::string& shown, const std::string& parent,
                                        const std::atomic_bool* cancel);
+// After a pick: the composition plan for `input.images` (the drawing), its
+// colours listed as `colours` (drawing_colours). Validated (four approaches,
+// every colour mapped, every layer used, layer colours apart), one repair
+// turn; saved under `parent`.
+composition_plan director_composition(const director_endpoint&, const director_input&, const std::vector<drawing_colour>& colours,
+                                      const std::string& parent, const std::atomic_bool* cancel);
+composition_plan validate_composition_plan(std::string_view json, const std::vector<drawing_colour>& colours, int sheets);
+// The likeness check: `input.images` are the picked drawing and the built
+// result; it passes only when every key item is identifiable and the scene is
+// the same.
+likeness_verdict director_likeness(const director_endpoint&, const director_input&, const composition_plan&, const composition_approach&,
+                                   const std::string& parent, const std::atomic_bool* cancel);
+likeness_verdict validate_likeness(std::string_view json);
 // Parses and checks a takes reply (exposed for tests).
 std::vector<scene_take> validate_director_takes(std::string_view json, int sheets);
 }  // namespace offcut

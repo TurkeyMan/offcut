@@ -207,3 +207,42 @@ raster recolour(const raster& drawing, const std::vector<rgb>& from, const std::
     return out;
 }
 }  // namespace offcut
+namespace offcut
+{
+raster apply_approach(const raster& drawing, const composition_plan& plan, const composition_approach& a)
+{
+    if (a.layer_of.size() != plan.colours.size())
+        throw std::runtime_error("The approach doesn't map the drawing's colours.");
+    std::vector<rgb> to;
+    for (const int l : a.layer_of)
+        to.push_back(a.cards.at(size_t(l)));
+    return recolour(drawing, plan.colours, to);
+}
+std::string approach_instructions(const composition_plan& plan, const composition_approach& a)
+{
+    const auto hex = [](const rgb& c) { return std::format("#{:02x}{:02x}{:02x}", c[0], c[1], c[2]); };
+    std::string out = std::format("Redraw this picture as a layered paper shadowbox, following this approach: {}. {}\n", a.title, a.idea);
+    out += std::format("It is already coloured by layer. Layers, near to far, each one flat card colour and nothing else:\n");
+    for (size_t i = 0; i < a.layers.size(); ++i)
+        out += std::format("{}. {} ({}){}\n", i + 1, a.layers[i], hex(a.cards[i]), i == 0 ? ", with the frame border" : i + 1 == a.layers.size() ? ", the uncut backing" : "");
+    if (!a.holes.empty())
+    {
+        out += "Holes, cut through the nearer layers so the deeper layer's colour shows through:\n";
+        for (const auto& h : a.holes)
+            out += "- " + h + "\n";
+    }
+    if (!a.supports.empty())
+    {
+        out += "What holds each piece:\n";
+        for (const auto& s : a.supports)
+            out += "- " + s + "\n";
+    }
+    if (a.changes.find_first_not_of(" \t\r\n") != std::string::npos)
+        out += "Changes to make: " + a.changes + "\n";
+    out += "Keep the scene: " + plan.scene + " " + plan.composition + "\nThese must stay recognisable:\n";
+    for (const auto& i : plan.items)
+        out += std::format("- {} ({}): {}\n", i.item, i.where, i.reads_as);
+    out += "Clean, smooth, deliberate edges: no ragged edges, specks, pinholes or broken outlines.";
+    return out;
+}
+}  // namespace offcut

@@ -1,0 +1,45 @@
+# The composition plan (docs/ux-design.md, "Composition plan"). Sent to the
+# reasoning model once the user has picked a drawing, before any refinement.
+# It decides what is card and what is a hole, colour by colour, and offers
+# four different ways to make the picture work as a shadowbox. Offcut applies
+# each approach's colour map to the drawing directly, then the illustrator
+# redraws from it with the approach's changes; the items and composition it
+# names are what the likeness check holds every result to.
+#
+# The image is the picked drawing. {colours} is Offcut's list of the colours
+# it uses (JSON): id, colour, share of the picture in percent, centre and
+# extent as fractions of the width and height (0,0 top left), pieces (separate
+# areas), and nearness (0 far, 1 near: a depth estimate, a hint only) when
+# known.
+#
+# brief.txt is sent before this file, filled, by Offcut (not a placeholder).
+# Placeholders: {sheets} {frame} {min_width} {colours} {style} {notes}
+# {instructions}
+Your task now: the user has picked this drawing for their shadowbox. Before anyone redraws it, plan how it becomes card: which parts are layers, which are holes, and what has to change so every piece is held and nothing important is lost. Then give four different approaches to it.
+
+How a good shadowbox shows a picture:
+- The broad composition is sorted by depth: the frame and nearest foreground on the front sheet, the subject in the middle sheets, distant scenery further back, the sky or background on the backing.
+- Detail is not done with more floating pieces. A detail inside a shape (an eye, a window, a seam, a fold, a stripe, the gap between arms and body, the outline of one figure against another of a like colour) is usually a hole cut through the nearer card, so a deeper sheet's colour shows through it. So many shapes on a near sheet are drawn by what is cut out of them.
+- What you see through a hole is the card of the sheet behind, so a hole's colour is that sheet's card colour, not its own. Plan the deeper sheets' colours so holes show the right thing: a light sheet behind for eyes and windows, a dark one for seams and shadows.
+- A shape is held by the frame, the ground, another shape of its own sheet, card hidden behind a nearer sheet, or new scenery you add that belongs in the picture (grass, a branch, a beam, a cloud reaching the edge, a shelf, a cable). Adding such elements, joining shapes, or moving a shape to a sheet where it is held are all good moves. Supports that look added on are not.
+- Every sheet is one colour. Colours the drawing used for one thing in shades (a purple robot against a purple wall) must end up on different sheets, or one made a hole in the other, or the thing vanishes into its background. Don't let any important item merge into what is behind it.
+- Nothing narrower than {min_width}: thin lines become holes of at least that width, or are left out, or joined into a shape.
+
+The drawing's colours, measured by Offcut (ids, colour, share, centre and extent, pieces, nearness):
+{colours}
+
+First, say what must survive: the scene in one sentence; the overall composition (what is where, the framing and viewpoint) in one or two sentences; and the key items, the things someone must still be able to point at and name in the finished box (at most eight, most important first), each with where it is and what makes it recognisable (its silhouette, a feature, its colour against its surround).
+
+Then give exactly four approaches. They must differ in how they solve the picture, not just in colours. Spread them, for example: one closest to the drawing with the fewest changes; one that leans on holes and cutwork for its detail; one that simplifies to bold shapes and adds scenery for support; one that rearranges the depths (moves the subject nearer, puts the background behind a framing arch or window, or brings detail forward). Each approach has:
+- title: a few words; idea: two sentences on how this approach makes the picture work as card.
+- layers: between 2 and {sheets}, near to far. Layer 1 carries the frame border and the nearest foreground; the last is the backing, uncut. Each layer says what is cut on it and its card colour (#rrggbb); every pair of layers clearly different in colour.
+- colours: every colour id in the list, each mapped to the layer whose card shows where the drawing has that colour, and whether it is card on that layer ("card") or a hole through the nearer layers showing that layer ("hole"). Map an id to a deeper layer to make it a hole: so the robot's eyes (id c7, say) map to the light backing as a hole, while the robot's body (c3) is card on layer 2 and the wall behind (c6) is card on layer 4. Every layer behind the first needs at least one colour mapped to it (the first has the frame).
+- holes: the holes that matter, each the layer it is cut in, the layer it shows, and what it is.
+- supports: what holds each piece that would otherwise float, in a few words each (including any new element added).
+- changes: what the illustrator must redraw for this approach, as direct instructions: elements to add, move, join, widen, simplify or leave out, and which areas become holes. Write it for an image model redrawing this picture, in this approach's layer colours.
+
+Keep the scene. Change what you must to make it work as card, but the key items stay identifiable and the composition stays recognisably this picture, not a different scene.
+
+The user's instructions: {instructions}
+About this subject: {notes}
+AI style for the whole project: {style}

@@ -28,6 +28,47 @@ struct drawing_colour
 // colours under 0.1% of the picture are left out. `depth`, when given, says
 // how near each is (as a number only).
 std::vector<drawing_colour> drawing_colours(const raster& drawing, const depth_field* depth = nullptr, size_t most = 32);
+// What must survive every redraw: the likeness check holds results to it.
+struct concept_item
+{
+    std::string item, where, reads_as;
+};
+// One way to make the picture work as card.
+struct composition_approach
+{
+    std::string title, idea;
+    std::vector<std::string> layers;  // what each layer carries, near to far
+    std::vector<rgb> cards;           // each layer's card colour
+    // Each drawing colour (by its place in the list given to the planner):
+    // the layer whose card shows there (0 the front), and whether it is a
+    // hole through the nearer layers rather than card shaped on its own.
+    std::vector<int> layer_of;
+    std::vector<uint8_t> hole;
+    std::vector<std::string> holes, supports;  // in words
+    std::string changes;                       // for the illustrator
+};
+struct composition_plan
+{
+    std::string scene, composition;
+    std::vector<concept_item> items;
+    std::vector<composition_approach> approaches;  // four
+    std::vector<rgb> colours;                      // the drawing's colours the maps are of
+    std::string json;
+};
+// The likeness check of one result.
+struct likeness_verdict
+{
+    bool same_scene = false, pass = false;
+    std::vector<std::string> lost;  // key items not identifiable, with why
+    std::string fix;                // for the illustrator, when it fails
+    std::string json;
+};
+// The approach's colour map applied to the drawing: each colour in its
+// layer's card colour, at the drawing's resolution.
+raster apply_approach(const raster& drawing, const composition_plan&, const composition_approach&);
+// The illustrator's instructions for an approach: its layers, holes,
+// supports and changes, and what must survive.
+std::string approach_instructions(const composition_plan&, const composition_approach&);
 // For the planner: [{"id":"c1","colour":"#785478","share_percent":11.6,...}].
 std::string drawing_colours_json(const std::vector<drawing_colour>&);
 // Each pixel given the `to` colour of its nearest `from` colour, at the

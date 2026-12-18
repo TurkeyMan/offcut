@@ -53,7 +53,8 @@ const std::vector<std::string>& prompt_file_names()
 {
     static const std::vector<std::string> names{"brief.txt",          "reimagine.txt",        "refine.txt",           "fix-support.txt",
                                                 "describe-scene.txt", "describe-element.txt", "preferences.txt",      "output.txt",
-                                                "review-chips.txt",   "director-plan.txt",    "director-critique.txt", "director-takes.txt"};
+                                                "review-chips.txt",   "director-plan.txt",    "director-critique.txt", "director-takes.txt",
+                                                "director-composition.txt", "director-likeness.txt"};
     return names;
 }
 const std::string& prompt_library::text(const std::string& name) const

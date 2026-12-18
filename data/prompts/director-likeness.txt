@@ -1,0 +1,24 @@
+# The likeness check (docs/ux-design.md, "Composition plan"). Sent to the
+# reasoning model for each refined drawing that Offcut has built cleanly,
+# before the user sees it. It doesn't judge how buildable it is (Offcut
+# measures that); only whether it is still the picture the user picked.
+#
+# Images, in order: the drawing the user picked; the refined drawing, built:
+# its sheets stacked, each in its card colour, as the finished box shows.
+#
+# brief.txt is sent before this file, filled, by Offcut (not a placeholder).
+# Placeholders: {scene} {composition} {items} {approach} {sheets}
+Your task now: check that a shadowbox made from the user's picked drawing is still that picture.
+
+The first image is the drawing the user picked. The second is the finished shadowbox as built from a redrawn version: {sheets} sheets of flat card stacked, each in one colour, with holes showing deeper sheets. It is expected to differ: simpler shapes, fewer colours, details made into holes, elements added to hold pieces, things moved to other depths. That is fine. What is not fine is losing the picture.
+
+The scene: {scene}
+The composition: {composition}
+The key items, most important first:
+{items}
+The approach this version took: {approach}
+
+Judge the second image as someone who has never seen the first would see it:
+- For each key item: is it there, and could they point at it and name it? An item that has merged into its background, lost its silhouette, become an unrecognisable block, or vanished fails.
+- Is it the same scene with the same composition: the same things in roughly the same places, the same framing and viewpoint? Moved, simplified or restyled is fine; a different scene is not.
+The version passes only if every key item is identifiable and the scene is the same. When it fails, say exactly what to change so it passes, as direct instructions for an illustrator redrawing it (which item, what is wrong, what to draw instead), keeping within the approach.
