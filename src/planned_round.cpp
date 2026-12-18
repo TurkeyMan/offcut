@@ -1,0 +1,150 @@
+#include "planned_round.h"
+#include <climits>
+#include <format>
+#include "auto_loop.h"
+#include "transform.h"
+#include "versions.h"
+namespace offcut
+{
+refined refine_until_clean(const project& base, uint32_t item, std::shared_ptr<prepared_ai_upload> first, const std::string& direction,
+                           const ai_account& drawer, const std::string& key, const std::filesystem::path& parent, const std::atomic_bool* cancel,
+                           round_log& log, size_t step, const likeness_check& alike, bool base_counts, int tries){
+    project scratch = base;
+    auto u = first;
+    refined best;
+    best.issues = INT_MAX;
+    best.alike = false;
+    std::string feedback;  // what the next try is told
+    const auto current = [&]() -> const item_version&
+    {
+        const int index = scratch.find_layer(item);
+        const auto* v = index < 0 ? nullptr : find_version(scratch.layers[size_t(index)], scratch.layers[size_t(index)].version);
+        if (!v)
+            throw std::runtime_error("The item being refined was removed.");
+        return *v;
+    };
+    // Judges the current version; true when it's done (clean and alike).
+    const auto judge = [&](const ai_result& r, const std::shared_ptr<prepared_ai_upload>& made_by, const std::string& label)
+    {
+        const auto& v = current();
+        const int issues = std::max(0, v.issues);
+        std::string unlike;
+        if (!issues && alike)
+            try
+            {
+                unlike = alike(scratch);
+            }
+            catch (const ai_cancelled&)
+            {
+                throw;
+            }
+            catch (const std::exception& e)
+            {
+                log.note(step, std::string("likeness not checked: ") + e.what());
+            }
+        const bool is_alike = unlike.empty();
+        if (std::pair(issues, !is_alike) < std::pair(best.issues, !best.alike))
+        {
+            best.result = r;
+            best.result.image = v.image;
+            best.upload = made_by;
+            best.issues = issues;
+            best.alike = is_alike;
+            best.unlike = unlike;
+        }
+        log.note(step, issues       ? std::format("{}: {} {} left", label, issues, issues == 1 ? "problem" : "problems")
+                       : !is_alike ? std::format("{}: clean, but not the picture: {}", label, unlike)
+                                   : std::format("{}: clean{}", label, alike ? " and alike" : ""));
+        feedback = issues ? "Problems found (each circled in magenta in problems.png; the circles only point, never draw them): " + v.findings : !is_alike ? "It no longer reads as the picture the user picked. " + unlike : "";
+        return !issues && is_alike;
+    };
+    if (base_counts)
+    {
+        // Offcut's own: nothing was drawn for it.
+        auto own = std::make_shared<prepared_ai_upload>(*first);
+        own->prompt = "Nothing was drawn: Offcut applied the composition plan's colour map to your pick.";
+        if (judge({}, own, "the plan applied as it is"))
+            return best;
+    }
+    for (int t = 0; t < tries; ++t)
+    {
+        if (cancel && cancel->load())
+            throw ai_cancelled();
+        auto r = request_ai_image(*u, key, parent, cancel);
+        apply_ai_result(scratch, *u, r);
+        tidy_locally(scratch, item, 2, nullptr);
+        if (judge(r, u, std::format("try {}", t + 1)) || t + 1 == tries)
+            break;
+        if (cancel && cancel->load())
+            throw ai_cancelled();
+        const auto& l = scratch.layers[size_t(scratch.find_layer(item))];
+        const auto* v = &current();
+        auto next = prepare_refinement(scratch, item, l.version, ai_task::refine, direction + "\n" + feedback);
+        if (auto palette = parse_palette(v->palette); !palette.empty())
+        {
+            next.options.layers = int(palette.size());
+            next.words.palette = std::move(palette);
+        }
+        if (v->issues > 0)
+        {
+            const auto g = dimensions(scratch.options);
+            attach_problems(next, mark_problems(v->image, validate_sheets(scratch.cuts, scratch.options, {}), g.w, g.h));
+        }
+        choose_ai_account(next, drawer);
+        u = std::make_shared<prepared_ai_upload>(std::move(next));
+    }
+    // Kept as a refinement of the drawing the user picked.
+    auto kept = std::make_shared<prepared_ai_upload>(*best.upload);
+    kept->parent = first->parent;
+    best.upload = kept;
+    return best;
+}
+planned_refinements plan_refinements(const project& r, uint32_t item, uint32_t version, const std::string& instructions,
+                                     const director_endpoint& planner, const ai_account& drawer, const std::filesystem::path& parent,
+                                     std::shared_ptr<std::atomic_bool> cancel)
+{
+    const auto in = composition_input(r, item, version, instructions);
+    const auto& picked = *find_version(r.layers[size_t(r.find_layer(item))], version);
+    const auto depth = estimate_picture_depth(picked.image);
+    const auto colours = drawing_colours(picked.image, depth ? &*depth : nullptr);
+    planned_refinements out;
+    out.plan = std::make_shared<const composition_plan>(director_composition(planner, in, colours, utf8(parent), cancel.get()));
+    for (const auto& a : out.plan->approaches)
+    {
+        auto b = std::make_shared<const project>(planned_base(r, item, version, *out.plan, a));
+        const auto& bl = b->layers[size_t(b->find_layer(item))];
+        const auto* bv = find_version(bl, bl.version);
+        auto way = approach_instructions(*out.plan, a);
+        auto u = prepare_refinement(*b, item, bl.version, ai_task::refine,
+                                    way + (bv->issues > 0 ? "\nProblems found (each circled in magenta in problems.png; the circles only point, never draw "
+                                                            "them): " + bv->findings
+                                                          : std::string()));
+        u.options.layers = int(a.cards.size());
+        u.words.palette = a.cards;
+        assemble(u);
+        if (bv->issues > 0)
+        {
+            const auto g = dimensions(b->options);
+            attach_problems(u, mark_problems(bv->image, validate_sheets(b->cuts, b->options, {}), g.w, g.h));
+        }
+        choose_ai_account(u, drawer);
+        out.uploads.push_back(std::make_shared<prepared_ai_upload>(std::move(u)));
+        out.ways.push_back(std::move(way));
+        out.bases.push_back(b);
+        out.checks.push_back(
+            [planner, in, plan = out.plan, a, item, parent, cancel](const project& s)
+            {
+                auto li = in;
+                li.images = {in.images.front(), upload_image("built.png", built_picture(s, item))};
+                const auto verdict = director_likeness(planner, li, *plan, a, utf8(parent), cancel.get());
+                if (verdict.pass)
+                    return std::string();
+                std::string lost;
+                for (const auto& x : verdict.lost)
+                    lost += (lost.empty() ? "" : "; ") + x;
+                return (lost.empty() ? std::string() : "Lost: " + lost + ". ") + verdict.fix;
+            });
+    }
+    return out;
+}
+}  // namespace offcut

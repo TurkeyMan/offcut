@@ -11,6 +11,8 @@
 #include "settings.h"
 #include "transform.h"
 #include "versions.h"
+#include "auto_loop.h"
+#include "planned_round.h"
 namespace offcut
 {
 namespace
@@ -20,6 +22,17 @@ std::vector<uint8_t> upload_png(const raster& image)
     const double scale = std::min(1., 1024. / std::max(image.width, image.height));
     return encode_png(scale == 1 ? image
                                  : fit_raster(image, std::max(1, int(std::lround(image.width * scale))), std::max(1, int(std::lround(image.height * scale)))));
+}
+raster built_picture_or_render(const project& p, uint32_t item)
+{
+    try
+    {
+        return built_picture(p, item);
+    }
+    catch (const std::exception&)
+    {
+        return render_cuts(p.cuts, {});
+    }
 }
 void write(const std::filesystem::path& file, const std::string& text)
 {
@@ -90,8 +103,98 @@ raster issue_overlay(const sheet_result& sheets, const validation& v)
     return image;
 }
 }  // namespace
+namespace
+{
+// offcut --plan-round <drawing> <out-dir> [layers] [what it shows]: Describe's
+// planned refinement round on a drawing, as if just picked, with the
+// configured planning and drawing entries (this spends on both). Writes each
+// approach's best drawing, its built box, and the log.
+int plan_round_command(int argc, char** argv)
+{
+    if (argc < 4 || argc > 6)
+        throw std::runtime_error("Usage: offcut --plan-round <drawing> <out-dir> [layers] [what it shows]");
+    const auto accounts = configured_ai_accounts();
+    const auto* planner = planning_account(accounts);
+    const auto* drawer = drawing_account(accounts);
+    if (!planner || !drawer)
+        throw std::runtime_error("Set both 'Plans with' and 'Draws with' entries in Settings → AI providers.");
+    const auto out = from_utf8(argv[3]);
+    std::filesystem::create_directories(out);
+    const auto image = read_image(from_utf8(argv[2])).image;
+    project p;
+    p.name = "Plan round";
+    p.options = new_project_options(image);
+    p.options.layers = argc >= 5 ? std::clamp(std::atoi(argv[4]), 2, 12) : 5;
+    const std::string about = argc >= 6 ? argv[5] : "";
+    auto u = prepare_describe(p, about.empty() ? std::string("the picture") : about);
+    const auto [w, h] = drawing_size(image, p.options.width_mm, p.options.height_mm);
+    u.composition = fit_raster(image, w, h);
+    ai_result picked;
+    picked.image = u.composition;
+    const int index = apply_ai_result(p, u, picked);
+    p.layers[size_t(index)].notes = about;
+    const auto item = p.layers[size_t(index)].id, version = p.layers[size_t(index)].version;
+    write_png(built_picture_or_render(p, item), out / "pick-built.png");
+    auto cancel = std::make_shared<std::atomic_bool>(false);
+    round_log log;
+    const auto plan_step = log.add("Planning with " + planner->reasoning_model);
+    std::cout << "Planning with " << planner->reasoning_model << "…" << std::endl;
+    auto planned = plan_refinements(p, item, version, {}, director_endpoint_for(*planner), *drawer, out, cancel);
+    log.done(plan_step);
+    write(out / "plan.json", planned.plan->json);
+    const auto key = load_account_key(*drawer);
+    std::vector<std::future<refined>> pending;
+    for (size_t n = 0; n < planned.uploads.size(); ++n)
+    {
+        const auto step = log.add(std::format("{}. {}", n + 1, planned.plan->approaches[n].title));
+        std::cout << n + 1 << ". " << planned.plan->approaches[n].title << std::endl;
+        pending.push_back(std::async(std::launch::async,
+                                     [&, n, step]
+                                     {
+                                         return refine_until_clean(*planned.bases[n], item, planned.uploads[n], planned.ways[n], *drawer, key, out,
+                                                                   cancel.get(), log, step, planned.checks[n], true);
+                                     }));
+    }
+    std::string summary;
+    for (size_t n = 0; n < pending.size(); ++n)
+    {
+        const auto& a = planned.plan->approaches[n];
+        try
+        {
+            const auto done = pending[n].get();
+            // Its box as built.
+            project shown = *planned.bases[n];
+            ai_result kept = done.result;
+            apply_ai_result(shown, *done.upload, kept);
+            write_png(done.result.image, out / std::format("approach-{}-drawing.png", n + 1));
+            write_png(built_picture_or_render(shown, item), out / std::format("approach-{}-built.png", n + 1));
+            summary += std::format("{}. {}: {} problems, {}\n", n + 1, a.title, done.issues, done.alike ? "alike" : "not alike: " + done.unlike);
+        }
+        catch (const std::exception& e)
+        {
+            summary += std::format("{}. {}: failed: {}\n", n + 1, a.title, e.what());
+        }
+    }
+    std::string steps;
+    for (const auto& st : log.copy())
+        steps += std::format("{}  {:.1f} s{}{}\n", st.text, st.took.value_or(0), st.note.empty() ? "" : ": ", st.note);
+    write(out / "summary.txt", summary + "\n" + steps);
+    std::cout << summary << "\n" << steps;
+    return 0;
+}
+}  // namespace
 int director_command(int argc, char** argv)
 {
+    if (argc >= 2 && std::string_view(argv[1]) == "--plan-round")
+        try
+        {
+            return plan_round_command(argc, argv);
+        }
+        catch (const std::exception& e)
+        {
+            std::cerr << "offcut --plan-round: " << e.what() << '\n';
+            return 1;
+        }
     const bool signin = argc >= 2 && std::string_view(argv[1]) == "--chatgpt-sign-in";
     const bool director = argc >= 2 && std::string_view(argv[1]) == "--director";
     if (!signin && !director)

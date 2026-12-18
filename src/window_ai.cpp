@@ -13,6 +13,7 @@
 #include "ai_json.h"
 #include "ai_workflow.h"
 #include "auto_loop.h"
+#include "planned_round.h"
 #include "director.h"
 #include "director_helpers.h"
 #include "history.h"
@@ -260,171 +261,21 @@ const layer* editor_window::selected_item() const
 
 namespace
 {
-// What a round is doing, step by step, written by the worker and read by
-// the canvas while it waits: planning, then each drawing with its time.
-struct round_log
-{
-    using clock = std::chrono::steady_clock;
-    struct step
-    {
-        std::string text, note;
-        clock::time_point began;
-        std::optional<double> took;  // seconds, once finished
-        bool failed = false;
-    };
-    std::mutex m;
-    std::vector<step> steps;
-    size_t add(std::string text)
-    {
-        std::lock_guard lock(m);
-        steps.push_back({std::move(text), {}, clock::now()});
-        return steps.size() - 1;
-    }
-    void done(size_t i, std::string note = {}, bool failed = false)
-    {
-        std::lock_guard lock(m);
-        auto& s = steps.at(i);
-        s.took = std::chrono::duration<double>(clock::now() - s.began).count();
-        s.note = std::move(note);
-        s.failed = failed;
-    }
-    void note(size_t i, std::string text)
-    {
-        std::lock_guard lock(m);
-        steps.at(i).note = std::move(text);
-    }
-    std::vector<step> copy()
-    {
-        std::lock_guard lock(m);
-        return steps;
-    }
-};
 // A drawing's short name for the log: its take's title, its composition,
 // or its fix.
 std::string drawing_label(const prepared_ai_upload& u)
 {
     const auto& look = u.task == ai_task::describe_scene ? u.words.look : u.words.instructions;
-    for (const std::string_view key : {"This drawing's composition: ", "This take: ", "Refinement \""})
+    for (const std::string_view key : {"This drawing's composition: ", "This take: ", "Refinement \"", "following this approach: "})
         if (const auto at = look.find(key); at != std::string::npos)
         {
             auto text = look.substr(at + key.size());
             text = text.substr(0, std::min(text.find_first_of(":.\"\n"), size_t(48)));
-            if (key.starts_with("Refinement"))
+            if (key.starts_with("Refinement") || key.starts_with("following"))
                 text = "refinement: " + text;
             return text;
         }
     return "a drawing";
-}
-// One refinement direction, worked until clean: the AI refines, Offcut
-// tidies and checks, and what's still wrong goes back to the AI the same
-// way, with the problems circled; at most `tries` drawings. All on a copy
-// of the project, so nothing is built until the user picks.
-// Whether a clean result is still the picture the user picked: empty when it
-// is, else what has to change (the likeness check).
-using likeness_check = std::function<std::string(const project&)>;
-struct refined
-{
-    ai_result result;  // the finished drawing (tidied), as a version's pixels
-    std::shared_ptr<prepared_ai_upload> upload;
-    int issues = 0;
-    bool alike = true;   // passed the likeness check (or there was none)
-    std::string unlike;  // when not: what was lost
-};
-// With `base_counts`, the base's current version (a plan applied by Offcut)
-// is judged first, and kept as it is if it's clean and alike: nothing drawn.
-refined refine_until_clean(const project& base, uint32_t item, std::shared_ptr<prepared_ai_upload> first, const std::string& direction,
-                           const ai_account& drawer, const std::string& key, const std::filesystem::path& parent, const std::atomic_bool* cancel,
-                           round_log& log, size_t step, const likeness_check& alike = {}, bool base_counts = false, int tries = 3)
-{
-    project scratch = base;
-    auto u = first;
-    refined best;
-    best.issues = INT_MAX;
-    best.alike = false;
-    std::string feedback;  // what the next try is told
-    const auto current = [&]() -> const item_version&
-    {
-        const int index = scratch.find_layer(item);
-        const auto* v = index < 0 ? nullptr : find_version(scratch.layers[size_t(index)], scratch.layers[size_t(index)].version);
-        if (!v)
-            throw std::runtime_error("The item being refined was removed.");
-        return *v;
-    };
-    // Judges the current version; true when it's done (clean and alike).
-    const auto judge = [&](const ai_result& r, const std::shared_ptr<prepared_ai_upload>& made_by, const std::string& label)
-    {
-        const auto& v = current();
-        const int issues = std::max(0, v.issues);
-        std::string unlike;
-        if (!issues && alike)
-            try
-            {
-                unlike = alike(scratch);
-            }
-            catch (const ai_cancelled&)
-            {
-                throw;
-            }
-            catch (const std::exception& e)
-            {
-                log.note(step, std::string("likeness not checked: ") + e.what());
-            }
-        const bool is_alike = unlike.empty();
-        if (std::pair(issues, !is_alike) < std::pair(best.issues, !best.alike))
-        {
-            best.result = r;
-            best.result.image = v.image;
-            best.upload = made_by;
-            best.issues = issues;
-            best.alike = is_alike;
-            best.unlike = unlike;
-        }
-        log.note(step, issues       ? std::format("{}: {} {} left", label, issues, issues == 1 ? "problem" : "problems")
-                       : !is_alike ? std::format("{}: clean, but not the picture: {}", label, unlike)
-                                   : std::format("{}: clean{}", label, alike ? " and alike" : ""));
-        feedback = issues ? "Problems found (each circled in magenta in problems.png; the circles only point, never draw them): " + v.findings : !is_alike ? "It no longer reads as the picture the user picked. " + unlike : "";
-        return !issues && is_alike;
-    };
-    if (base_counts)
-    {
-        // Offcut's own: nothing was drawn for it.
-        auto own = std::make_shared<prepared_ai_upload>(*first);
-        own->prompt = "Nothing was drawn: Offcut applied the composition plan's colour map to your pick.";
-        if (judge({}, own, "the plan applied as it is"))
-            return best;
-    }
-    for (int t = 0; t < tries; ++t)
-    {
-        if (cancel && cancel->load())
-            throw ai_cancelled();
-        auto r = request_ai_image(*u, key, parent, cancel);
-        apply_ai_result(scratch, *u, r);
-        tidy_locally(scratch, item, 2, nullptr);
-        if (judge(r, u, std::format("try {}", t + 1)) || t + 1 == tries)
-            break;
-        if (cancel && cancel->load())
-            throw ai_cancelled();
-        const auto& l = scratch.layers[size_t(scratch.find_layer(item))];
-        const auto* v = &current();
-        auto next = prepare_refinement(scratch, item, l.version, ai_task::refine, direction + "\n" + feedback);
-        if (auto palette = parse_palette(v->palette); !palette.empty())
-        {
-            next.options.layers = int(palette.size());
-            next.words.palette = std::move(palette);
-        }
-        if (v->issues > 0)
-        {
-            const auto g = dimensions(scratch.options);
-            attach_problems(next, mark_problems(v->image, validate_sheets(scratch.cuts, scratch.options, {}), g.w, g.h));
-        }
-        choose_ai_account(next, drawer);
-        u = std::make_shared<prepared_ai_upload>(std::move(next));
-    }
-    // Kept as a refinement of the drawing the user picked.
-    auto kept = std::make_shared<prepared_ai_upload>(*best.upload);
-    kept->parent = first->parent;
-    best.upload = kept;
-    return best;
 }
 }  // namespace
 struct editor_window::describe_options
@@ -736,57 +587,16 @@ void editor_window::start_round(choose_round round, uint32_t item, uint32_t vers
                                        const auto step = log->add(std::format("Planning what is card and what is a hole, four ways, with {}", composes->model));
                                        try
                                        {
-                                           const auto in = composition_input(r, item, version,
-                                                                             instruction + (more.empty() ? "" : (instruction.empty() ? "" : "\n") + more));
-                                           const auto& picked = *find_version(r.layers[size_t(r.find_layer(item))], version);
-                                           const auto depth = estimate_picture_depth(picked.image);
-                                           const auto colours = drawing_colours(picked.image, depth ? &*depth : nullptr);
-                                           const auto plan = std::make_shared<const composition_plan>(
-                                               director_composition(*composes, in, colours, utf8(parent), r.cancel.get()));
+                                           auto planned = plan_refinements(r, item, version,
+                                                                           instruction + (more.empty() ? "" : (instruction.empty() ? "" : "\n") + more),
+                                                                           *composes, drawing, parent, r.cancel);
                                            std::string titles;
-                                           std::vector<std::shared_ptr<prepared_ai_upload>> planned;
-                                           std::vector<std::string> planned_ways;
-                                           for (const auto& a : plan->approaches)
-                                           {
+                                           for (const auto& a : planned.plan->approaches)
                                                titles += (titles.empty() ? "" : " · ") + a.title;
-                                               auto b = std::make_shared<const project>(planned_base(r, item, version, *plan, a));
-                                               const auto& bl = b->layers[size_t(b->find_layer(item))];
-                                               const auto* bv = find_version(bl, bl.version);
-                                               auto way = approach_instructions(*plan, a);
-                                               auto u = prepare_refinement(*b, item, bl.version, ai_task::refine,
-                                                                           way + (bv->issues > 0 ? "\nProblems found (each circled in magenta in problems.png; the circles "
-                                                                                                   "only point, never draw them): " + bv->findings
-                                                                                                 : std::string()));
-                                               u.options.layers = int(a.cards.size());
-                                               u.words.palette = a.cards;
-                                               assemble(u);
-                                               if (bv->issues > 0)
-                                               {
-                                                   const auto g = dimensions(b->options);
-                                                   attach_problems(u, mark_problems(bv->image, validate_sheets(b->cuts, b->options, {}), g.w, g.h));
-                                               }
-                                               // On Try again the user's words went to the planner, not
-                                               // the old pictures to the illustrator.
-                                               choose_ai_account(u, drawing);
-                                               planned.push_back(std::make_shared<prepared_ai_upload>(std::move(u)));
-                                               planned_ways.push_back(std::move(way));
-                                               bases.push_back(b);
-                                               checks.push_back(
-                                                   [composes, in, plan, a, item, parent, cancel = r.cancel](const project& s)
-                                                   {
-                                                       auto li = in;
-                                                       li.images = {in.images.front(), upload_image("built.png", built_picture(s, item))};
-                                                       const auto verdict = director_likeness(*composes, li, *plan, a, utf8(parent), cancel.get());
-                                                       if (verdict.pass)
-                                                           return std::string();
-                                                       std::string lost;
-                                                       for (const auto& x : verdict.lost)
-                                                           lost += (lost.empty() ? "" : "; ") + x;
-                                                       return (lost.empty() ? std::string() : "Lost: " + lost + ". ") + verdict.fix;
-                                                   });
-                                           }
-                                           *drawn = std::move(planned);
-                                           ways = std::move(planned_ways);
+                                           bases = std::move(planned.bases);
+                                           checks = std::move(planned.checks);
+                                           *drawn = std::move(planned.uploads);
+                                           ways = std::move(planned.ways);
                                            log->done(step, titles);
                                        }
                                        catch (const ai_cancelled&)

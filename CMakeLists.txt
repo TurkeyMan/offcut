@@ -79,7 +79,7 @@ if(OFFCUT_BUILD_APP)
   set(RAPPORT_SHELL OFF CACHE BOOL "" FORCE)
   set(RAPPORT_BACKEND_GTK4 OFF CACHE BOOL "" FORCE)
   add_subdirectory(rapport)
-  add_executable(offcut src/main.cpp src/director_cli.cpp src/app.cpp src/window.cpp src/image_io.cpp src/settings.cpp src/ai_providers_page.cpp src/smoke.cpp src/ai_request.cpp src/window_parts.cpp src/window_canvas.cpp src/window_ai.cpp)
+  add_executable(offcut src/main.cpp src/director_cli.cpp src/app.cpp src/window.cpp src/image_io.cpp src/settings.cpp src/ai_providers_page.cpp src/smoke.cpp src/ai_request.cpp src/window_parts.cpp src/window_canvas.cpp src/window_ai.cpp src/planned_round.cpp)
   target_link_libraries(offcut PRIVATE offcut_core rapport::rapport)
   offcut_depth_files(offcut)
   # The prompt files beside the exe, where an installed Offcut reads them.
