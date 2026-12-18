@@ -182,6 +182,26 @@ project planned_base(const project&, uint32_t item, uint32_t version, const comp
 // The item's current version as the built box shows it: each sheet's
 // visible card in its palette colour, at the working size.
 raster built_picture(const project&, uint32_t item);
+// The colour of each built sheet, front to back: the version's palette, less
+// any colour the drawing doesn't use.
+std::vector<std::array<uint8_t, 3>> sheet_colours(const project&, uint32_t item);
+// Joins loose pieces (loose.h) to held card of their own layer with a tab, when
+// the gap is at most `longest_mm`: all of them, or only those lying on one of
+// `only` (pixels on the sheets' grid). Unasked (no `only`), never with a tab
+// that cuts another shape in two. Painted onto the item's current version
+// itself, or (`as_version`) as a new one. Returns how many.
+int join_loose(project&, uint32_t item, double longest_mm, const std::vector<std::vector<uint32_t>>* only = nullptr, bool as_version = false);
+constexpr double longest_tab_mm = 12;  // the longest the planner is offered
+constexpr double plain_tab_mm = 4;     // short enough for Offcut to add unasked
+// Asks what the approaches' loose pieces should be (director_loose).
+using loose_planner = std::function<std::vector<approach_revision>(const composition_plan&, const std::vector<std::vector<planned_piece>>&,
+                                                                   const std::vector<std::shared_ptr<const project>>& bases)>;
+// Each approach applied to the pick (planned_base), with its loose pieces
+// decided by `ask` before anything is drawn: asked at most twice, a revision
+// kept only if it leaves less loose. What's left with a short gap is joined.
+// Updates the plan's approaches; `said` gets what happened, in words.
+std::vector<std::shared_ptr<const project>> solve_loose(const project&, uint32_t item, uint32_t version, composition_plan&, const loose_planner& ask,
+                                                        const std::atomic_bool* cancel = nullptr, std::string* said = nullptr);
 // What Auto does with the providers configured: the loop (a director and an
 // illustrator), plan and arrange (a director only), one drawing from a
 // template (an illustrator only, today's Reimagine), or the local pipeline.

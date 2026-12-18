@@ -2111,6 +2111,102 @@ int main(int argc, char** argv)
                                     trim_bands(none, b).width == 1280,
                                 std::format("The bands weren't taken off: {} and {} wide", back.width, found.width).c_str());
                     }
+                    {
+                        // Loose pieces: a robot with an eye (a hole to the sky, not
+                        // loose), an ear cut off by its outline, and a yellow sign on
+                        // the robot's layer that nothing holds.
+                        const int lw = 320, lh = 200;
+                        const rgb air{0xb9, 0xdc, 0xec}, body{0x50, 0x38, 0x58}, back{0xae, 0x96, 0xb3}, sign{0xe6, 0xbe, 0x56};
+                        raster scene{lw, lh, std::vector<uint8_t>(size_t(lw) * lh * 4, 255)};
+                        for (int y = 0; y < lh; ++y)
+                            for (int x = 0; x < lw; ++x)
+                                paint_pixel(scene, x, y,
+                                            std::hypot(x - 100, y - 100) < 8                       ? air
+                                            : x >= 70 && x < 130 && y >= 70                        ? body
+                                            : x >= 40 && x < 67 && y >= 80 && y < 110              ? body
+                                            : x >= 200 && x < 250 && y >= 100 && y < 130           ? sign
+                                            : y >= 50                                              ? back
+                                                                                                   : air);
+                        project s;
+                        s.options.layers = 4;
+                        s.options.width_mm = 320;
+                        s.options.height_mm = 200;
+                        auto su = prepare_describe(s, "a robot");
+                        su.palette = "#224422 #503858 #ae96b3 #b9dcec";
+                        su.composition = scene;
+                        ai_result drawn;
+                        drawn.image = scene;
+                        const auto& sl = s.layers[size_t(apply_ai_result(s, su, drawn))];
+                        composition_plan sp;
+                        sp.colours = {body, back, air, sign};
+                        composition_approach sa;
+                        sa.title = "One", sa.idea = "The sign is on the robot's layer.";
+                        sa.layers = {"frame", "robot", "wall", "sky"};
+                        sa.cards = {{0x22, 0x44, 0x22}, body, back, air};
+                        sa.layer_of = {1, 2, 3, 1};
+                        sa.hole.assign(4, 0);
+                        sp.approaches = {sa};
+                        int asked = 0;
+                        std::string told, said;
+                        bool undecided_rejected = false;
+                        const auto answer = [&](const composition_plan& now, const std::vector<std::vector<planned_piece>>& loose, const auto&)
+                        {
+                            ++asked;
+                            told = loose_json(loose[0]);
+                            approach_revision r;
+                            r.revised = now.approaches[0];
+                            for (const auto& k : loose[0])
+                                if (k.piece.left > .5)
+                                    r.pieces.push_back({k.id, "move", 2});
+                                else
+                                    r.pieces.push_back({k.id, "join", 1});
+                            std::vector<drawing_colour> listed(4);
+                            try
+                            {
+                                validate_loose(std::format(R"({{"revisions":[{{"number":1,"approach":{},"pieces":[]}}]}})", approach_json(now, now.approaches[0])), now, listed, loose, 4);
+                            }
+                            catch (const std::exception& e)
+                            {
+                                undecided_rejected = std::string(e.what()).contains("isn't decided");
+                            }
+                            return std::vector{r};
+                        };
+                        const auto solved = solve_loose(s, sl.id, sl.version, sp, answer, nullptr, &said);
+                        const auto out = built_picture(*solved[0], sl.id);
+                        const auto seen = [&](double fx, double fy)
+                        {
+                            const size_t i = (size_t(fy / lh * out.height) * out.width + size_t(fx / lw * out.width)) * 4;
+                            return rgb{out.rgba[i], out.rgba[i + 1], out.rgba[i + 2]};
+                        };
+                        bool tabbed = false;  // somewhere down the 3 mm gap by the ear
+                        for (int y = 80; y < 110; ++y)
+                            tabbed |= seen(68, y) == body;
+                        require(asked == 1 && told.contains("p2") && !told.contains("p3") && told.contains("\"tab\":null") && undecided_rejected,
+                                std::format("The loose pieces weren't found or checked: asked {}, {}", asked, told).c_str());
+                        require(loose_pieces(solved[0]->cuts).empty() && seen(100, 100) == air && seen(50, 95) == body && tabbed && seen(225, 115) == back &&
+                                    said.contains("2 loose pieces") && said.contains("all solved"),
+                                std::format("The loose pieces weren't solved: {}", said).c_str());
+                        // Unasked: the ear's short gap is joined, the far sign is left,
+                        // with its own colour.
+                        composition_plan sq = sp;
+                        sq.approaches = {sa};
+                        const auto alone = solve_loose(s, sl.id, sl.version, sq, {}, nullptr, &said);
+                        const auto rest = loose_pieces(alone[0]->cuts);
+                        require(rest.size() == 1 && rest[0].left > .5 && rest[0].layer == 1 && said.contains("Offcut joined 1"),
+                                std::format("Offcut's own joins went wrong: {} left, {}", rest.size(), said).c_str());
+                        // A tab that would cut a stem in two is known to.
+                        std::vector<cut_layer> stack(3, {"", 100, 100, std::vector<uint8_t>(10000)});
+                        for (int y = 0; y < 100; ++y)
+                            for (int x = 0; x < 100; ++x)
+                            {
+                                const size_t i = size_t(y) * 100 + x;
+                                stack[0].solid[i] = x < 30 || (x >= 40 && x < 60 && y >= 40 && y < 60);
+                                stack[1].solid[i] = x >= 33 && x < 37;
+                                stack[2].solid[i] = 1;
+                            }
+                        const auto stem = loose_pieces(stack);
+                        require(stem.size() == 1 && std::ranges::find(stem[0].cuts_through, 1) != stem[0].cuts_through.end(), "A tab through a stem wasn't noticed");
+                    }
                     // The plan applied as a version of a copy of the project: at the
                     // drawing's resolution, built and checked, and its built picture
                     // keeps the robot apart from the wall, its eye a hole to the back.

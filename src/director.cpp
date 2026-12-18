@@ -539,21 +539,32 @@ T structured_call(const director_endpoint& endpoint, const std::string& parent, 
     }
     throw std::runtime_error(std::format("The {} did not arrive.", what));
 }
-std::string composition_schema()
+std::string approach_schema()
 {
     const auto strings = array_schema(str_schema());
-    const auto item = object_schema({{"item", str_schema()}, {"where", str_schema()}, {"reads_as", str_schema()}});
     const auto layer = object_schema({{"what", str_schema()}, {"card", str_schema()}});
     const auto use = object_schema({{"id", str_schema()}, {"layer", R"({"type":"integer","minimum":1})"}, {"as", enumeration({"card", "hole"})}});
     const auto hole = object_schema({{"layer", R"({"type":"integer","minimum":1})"}, {"shows", R"({"type":"integer","minimum":1})"}, {"what", str_schema()}});
-    const auto approach = object_schema({{"title", str_schema()},
-                                         {"idea", str_schema()},
-                                         {"layers", array_schema(layer)},
-                                         {"colours", array_schema(use)},
-                                         {"holes", array_schema(hole)},
-                                         {"supports", strings},
-                                         {"changes", str_schema()}});
-    return object_schema({{"scene", str_schema()}, {"composition", str_schema()}, {"items", array_schema(item)}, {"approaches", array_schema(approach)}});
+    return object_schema({{"title", str_schema()},
+                          {"idea", str_schema()},
+                          {"layers", array_schema(layer)},
+                          {"colours", array_schema(use)},
+                          {"holes", array_schema(hole)},
+                          {"supports", strings},
+                          {"changes", str_schema()}});
+}
+std::string composition_schema()
+{
+    const auto item = object_schema({{"item", str_schema()}, {"where", str_schema()}, {"reads_as", str_schema()}});
+    return object_schema(
+        {{"scene", str_schema()}, {"composition", str_schema()}, {"items", array_schema(item)}, {"approaches", array_schema(approach_schema())}});
+}
+std::string loose_schema()
+{
+    const auto piece = object_schema(
+        {{"id", str_schema()}, {"as", enumeration({"hole", "move", "join"})}, {"layer", R"({"type":"integer","minimum":1})"}, {"why", str_schema()}});
+    const auto revision = object_schema({{"number", R"({"type":"integer","minimum":1})"}, {"approach", approach_schema()}, {"pieces", array_schema(piece)}});
+    return object_schema({{"revisions", array_schema(revision)}});
 }
 std::string likeness_schema()
 {
@@ -571,6 +582,99 @@ std::map<std::string, std::string> composition_values(const director_input& inpu
     return values;
 }
 }  // namespace
+namespace
+{
+// The ids of the plan's areas (c1a, c1b, …), each with its place in the list.
+std::map<std::string, size_t> area_names(const std::vector<drawing_colour>& colours)
+{
+    std::map<std::string, size_t> ids;
+    for (size_t i = 0; i < colours.size(); ++i)
+        for (size_t k = 0; k < colours[i].areas.size(); ++k)
+        {
+            const auto place = ids.size();
+            ids[std::format("c{}{}", i + 1, char('a' + k))] = place;
+        }
+    return ids;
+}
+composition_approach read_approach(const json_value& a, const std::vector<drawing_colour>& colours, const std::map<std::string, size_t>& area_ids, int sheets)
+{
+    properties(a, {"title", "idea", "layers", "colours", "holes", "supports", "changes"});
+    composition_approach out;
+    out.title = nonempty(a, "title");
+    out.idea = nonempty(a, "idea");
+    out.changes = text(a, "changes");
+    const auto& layers = array(field(a, "layers"));
+    if (layers.size() < 2 || int(layers.size()) > sheets)
+        invalid(std::format("\"{}\" needs between 2 and {} layers", out.title, sheets));
+    for (const auto& l : layers)
+    {
+        properties(l, {"what", "card"});
+        out.layers.push_back(nonempty(l, "what"));
+        out.cards.push_back(colour(text(l, "card")));
+    }
+    for (size_t i = 0; i < out.cards.size(); ++i)
+        for (size_t j = i + 1; j < out.cards.size(); ++j)
+        {
+            const auto& x = out.cards[i];
+            const auto& y = out.cards[j];
+            if (std::abs(x[0] - y[0]) + std::abs(x[1] - y[1]) + std::abs(x[2] - y[2]) < 60)
+                invalid(std::format("in \"{}\", layers {} and {} have card colours too close to tell apart", out.title, i + 1, j + 1));
+        }
+    out.layer_of.assign(colours.size(), -1);
+    out.hole.assign(colours.size(), 0);
+    out.area_layer.assign(area_ids.size(), -1);
+    for (const auto& u : array(field(a, "colours")))
+    {
+        properties(u, {"id", "layer", "as"});
+        const auto id = text(u, "id");
+        const auto area = area_ids.find(id);
+        size_t index = 0;
+        if (area != area_ids.end())
+            ;
+        else if (id.size() < 2 || id.size() > 4 || id[0] != 'c' || id.find_first_not_of("0123456789", 1) != std::string::npos ||
+            (index = size_t(std::stoul(id.substr(1)))) < 1 || index > colours.size())
+            invalid(std::format("in \"{}\", {} is not one of the listed colour ids", out.title, id));
+        const int layer = integer(field(u, "layer"));
+        if (layer < 1 || layer > int(out.layers.size()))
+            invalid(std::format("in \"{}\", {} maps to layer {}, which it doesn't have", out.title, id, layer));
+        if (area != area_ids.end())
+        {
+            auto& at = out.area_layer[area->second];
+            if (at >= 0)
+                invalid(std::format("in \"{}\", {} is mapped twice", out.title, id));
+            at = layer - 1;
+            continue;
+        }
+        if (out.layer_of[index - 1] >= 0)
+            invalid(std::format("in \"{}\", {} is mapped twice", out.title, id));
+        out.layer_of[index - 1] = layer - 1;
+        out.hole[index - 1] = text(u, "as") == "hole";
+    }
+    for (size_t i = 0; i < colours.size(); ++i)
+        if (out.layer_of[i] < 0)
+            invalid(std::format("in \"{}\", colour c{} isn't mapped; map every listed colour", out.title, i + 1));
+    for (int l = 1; l < int(out.layers.size()); ++l)  // layer 1 has the frame
+        if (std::ranges::find(out.layer_of, l) == out.layer_of.end() && std::ranges::find(out.area_layer, l) == out.area_layer.end())
+            invalid(std::format("in \"{}\", no colour shows layer {}; every layer behind the first needs at least one, or use fewer layers", out.title, l + 1));
+    for (const auto& h : array(field(a, "holes")))
+    {
+        properties(h, {"layer", "shows", "what"});
+        const int in = integer(field(h, "layer")), shows = integer(field(h, "shows"));
+        if (in < 1 || shows <= in || shows > int(out.layers.size()))
+            invalid(std::format("in \"{}\", a hole in layer {} must show a deeper layer it has", out.title, in));
+        out.holes.push_back(std::format("in layer {}, showing layer {}: {}", in, shows, nonempty(h, "what")));
+    }
+    out.supports = strings(field(a, "supports"));
+    return out;
+}
+void check_different(const composition_plan& plan)
+{
+    for (size_t i = 0; i < plan.approaches.size(); ++i)
+        for (size_t j = i + 1; j < plan.approaches.size(); ++j)
+            if (const auto &a = plan.approaches[i], &b = plan.approaches[j]; a.layer_of == b.layer_of && a.area_layer == b.area_layer && a.changes == b.changes)
+                invalid(std::format("approaches {} and {} are the same; make each solve the picture differently", i + 1, j + 1));
+}
+}  // namespace
 composition_plan validate_composition_plan(std::string_view json, const std::vector<drawing_colour>& colours, int sheets)
 {
     const auto root = json_reader(json).parse();
@@ -579,15 +683,12 @@ composition_plan validate_composition_plan(std::string_view json, const std::vec
     plan.json = std::string(json);
     plan.scene = nonempty(root, "scene");
     plan.composition = nonempty(root, "composition");
-    std::map<std::string, size_t> area_ids;
+    const auto area_ids = area_names(colours);
     for (size_t i = 0; i < colours.size(); ++i)
     {
         plan.colours.push_back(colours[i].colour);
-        for (size_t k = 0; k < colours[i].areas.size(); ++k)
-        {
-            area_ids[std::format("c{}{}", i + 1, char('a' + k))] = plan.areas.size();
-            plan.areas.push_back({int(i), colours[i].areas[k].seed});
-        }
+        for (const auto& area : colours[i].areas)
+            plan.areas.push_back({int(i), area.seed});
     }
     const auto& items = array(field(root, "items"));
     if (items.empty() || items.size() > 8)
@@ -602,80 +703,60 @@ composition_plan validate_composition_plan(std::string_view json, const std::vec
         invalid("give exactly four approaches");
     for (const auto& a : approaches)
     {
-        properties(a, {"title", "idea", "layers", "colours", "holes", "supports", "changes"});
-        composition_approach out;
-        out.title = nonempty(a, "title");
-        out.idea = nonempty(a, "idea");
-        out.changes = text(a, "changes");
-        const auto& layers = array(field(a, "layers"));
-        if (layers.size() < 2 || int(layers.size()) > sheets)
-            invalid(std::format("\"{}\" needs between 2 and {} layers", out.title, sheets));
-        for (const auto& l : layers)
-        {
-            properties(l, {"what", "card"});
-            out.layers.push_back(nonempty(l, "what"));
-            out.cards.push_back(colour(text(l, "card")));
-        }
-        for (size_t i = 0; i < out.cards.size(); ++i)
-            for (size_t j = i + 1; j < out.cards.size(); ++j)
-            {
-                const auto& x = out.cards[i];
-                const auto& y = out.cards[j];
-                if (std::abs(x[0] - y[0]) + std::abs(x[1] - y[1]) + std::abs(x[2] - y[2]) < 60)
-                    invalid(std::format("in \"{}\", layers {} and {} have card colours too close to tell apart", out.title, i + 1, j + 1));
-            }
-        out.layer_of.assign(colours.size(), -1);
-        out.hole.assign(colours.size(), 0);
-        out.area_layer.assign(plan.areas.size(), -1);
-        for (const auto& u : array(field(a, "colours")))
-        {
-            properties(u, {"id", "layer", "as"});
-            const auto id = text(u, "id");
-            const auto area = area_ids.find(id);
-            size_t index = 0;
-            if (area != area_ids.end())
-                ;
-            else if (id.size() < 2 || id.size() > 4 || id[0] != 'c' || id.find_first_not_of("0123456789", 1) != std::string::npos ||
-                (index = size_t(std::stoul(id.substr(1)))) < 1 || index > colours.size())
-                invalid(std::format("in \"{}\", {} is not one of the listed colour ids", out.title, id));
-            const int layer = integer(field(u, "layer"));
-            if (layer < 1 || layer > int(out.layers.size()))
-                invalid(std::format("in \"{}\", {} maps to layer {}, which it doesn't have", out.title, id, layer));
-            if (area != area_ids.end())
-            {
-                auto& at = out.area_layer[area->second];
-                if (at >= 0)
-                    invalid(std::format("in \"{}\", {} is mapped twice", out.title, id));
-                at = layer - 1;
-                continue;
-            }
-            if (out.layer_of[index - 1] >= 0)
-                invalid(std::format("in \"{}\", {} is mapped twice", out.title, id));
-            out.layer_of[index - 1] = layer - 1;
-            out.hole[index - 1] = text(u, "as") == "hole";
-        }
-        for (size_t i = 0; i < colours.size(); ++i)
-            if (out.layer_of[i] < 0)
-                invalid(std::format("in \"{}\", colour c{} isn't mapped; map every listed colour", out.title, i + 1));
-        for (int l = 1; l < int(out.layers.size()); ++l)  // layer 1 has the frame
-            if (std::ranges::find(out.layer_of, l) == out.layer_of.end() && std::ranges::find(out.area_layer, l) == out.area_layer.end())
-                invalid(std::format("in \"{}\", no colour shows layer {}; every layer behind the first needs at least one, or use fewer layers", out.title, l + 1));
-        for (const auto& h : array(field(a, "holes")))
-        {
-            properties(h, {"layer", "shows", "what"});
-            const int in = integer(field(h, "layer")), shows = integer(field(h, "shows"));
-            if (in < 1 || shows <= in || shows > int(out.layers.size()))
-                invalid(std::format("in \"{}\", a hole in layer {} must show a deeper layer it has", out.title, in));
-            out.holes.push_back(std::format("in layer {}, showing layer {}: {}", in, shows, nonempty(h, "what")));
-        }
-        out.supports = strings(field(a, "supports"));
-        plan.approaches.push_back(std::move(out));
+        plan.approaches.push_back(read_approach(a, colours, area_ids, sheets));
     }
-    for (size_t i = 0; i < plan.approaches.size(); ++i)
-        for (size_t j = i + 1; j < plan.approaches.size(); ++j)
-            if (plan.approaches[i].layer_of == plan.approaches[j].layer_of && plan.approaches[i].area_layer == plan.approaches[j].area_layer && plan.approaches[i].changes == plan.approaches[j].changes)
-                invalid(std::format("approaches {} and {} are the same; make each solve the picture differently", i + 1, j + 1));
+    check_different(plan);
     return plan;
+}
+std::vector<approach_revision> validate_loose(std::string_view json, const composition_plan& plan, const std::vector<drawing_colour>& colours,
+                                              const std::vector<std::vector<planned_piece>>& loose, int sheets)
+{
+    const auto root = json_reader(json).parse();
+    properties(root, {"revisions"});
+    const auto area_ids = area_names(colours);
+    std::vector<approach_revision> out;
+    auto revised = plan;
+    for (const auto& r : array(field(root, "revisions")))
+    {
+        properties(r, {"number", "approach", "pieces"});
+        approach_revision made;
+        const int number = integer(field(r, "number"));
+        made.approach = number - 1;
+        if (number < 1 || number > int(loose.size()) || loose[size_t(made.approach)].empty())
+            invalid(std::format("approach {} has no loose pieces to revise", number));
+        if (std::ranges::any_of(out, [&](const auto& o) { return o.approach == made.approach; }))
+            invalid(std::format("approach {} is revised twice", number));
+        made.revised = read_approach(field(r, "approach"), colours, area_ids, sheets);
+        const auto& pieces = loose[size_t(made.approach)];
+        for (const auto& p : array(field(r, "pieces")))
+        {
+            properties(p, {"id", "as", "layer", "why"});
+            piece_choice c{text(p, "id"), text(p, "as"), integer(field(p, "layer")) - 1};
+            one_of(c.as, {"hole", "move", "join"});
+            const auto known = std::ranges::find_if(pieces, [&](const planned_piece& k) { return k.id == c.id; });
+            if (known == pieces.end())
+                invalid(std::format("approach {} has no loose piece {}", number, c.id));
+            if (std::ranges::any_of(made.pieces, [&](const auto& o) { return o.id == c.id; }))
+                invalid(std::format("piece {} of approach {} is decided twice", c.id, number));
+            if (c.layer < 0 || c.layer >= int(made.revised.layers.size()))
+                invalid(std::format("piece {} is put on layer {}, which approach {} doesn't have", c.id, c.layer + 1, number));
+            if (c.as == "hole" && c.layer == 0)
+                invalid(std::format("piece {} of approach {} is a hole, so it must show a layer behind the first", c.id, number));
+            if (c.as == "join" && known->tab_mm < 0)
+                invalid(std::format("piece {} of approach {} is too far from card of its own layer to join; make it a hole or move it", c.id, number));
+            made.pieces.push_back(std::move(c));
+        }
+        for (const auto& k : pieces)
+            if (std::ranges::none_of(made.pieces, [&](const auto& c) { return c.id == k.id; }))
+                invalid(std::format("piece {} of approach {} isn't decided", k.id, number));
+        revised.approaches[size_t(made.approach)] = made.revised;
+        out.push_back(std::move(made));
+    }
+    for (size_t i = 0; i < loose.size(); ++i)
+        if (!loose[i].empty() && std::ranges::none_of(out, [&](const auto& o) { return o.approach == int(i); }))
+            invalid(std::format("approach {} has loose pieces and isn't revised", i + 1));
+    check_different(revised);
+    return out;
 }
 likeness_verdict validate_likeness(std::string_view json)
 {
@@ -720,6 +801,38 @@ composition_plan director_composition(const director_endpoint& endpoint, const d
     return structured_call<composition_plan>(
         endpoint, parent, std::move(request), "composition plan", "composition.json",
         [&](std::string_view text) { return validate_composition_plan(text, colours, sheets); }, cancel);
+}
+std::vector<approach_revision> director_loose(const director_endpoint& endpoint, const director_input& input, const composition_plan& plan,
+                                              const std::vector<drawing_colour>& colours, const std::vector<std::vector<planned_piece>>& loose,
+                                              const std::string& parent, const std::atomic_bool* cancel)
+{
+    auto values = composition_values(input);
+    values["colours"] = drawing_colours_json(colours);
+    values["scene"] = plan.scene;
+    values["composition"] = plan.composition;
+    std::string items, approaches, pieces, images = "the picked drawing";
+    for (const auto& i : plan.items)
+        items += std::format("- {} ({}): {}\n", i.item, i.where, i.reads_as);
+    for (size_t i = 0; i < loose.size(); ++i)
+        if (!loose[i].empty())
+        {
+            approaches += std::format("{}. {}\n", i + 1, approach_json(plan, plan.approaches[i]));
+            pieces += std::format("Approach {}: {}\n", i + 1, loose_json(loose[i]));
+            images += std::format(", then approach {}", i + 1);
+        }
+    values["items"] = items;
+    values["approaches"] = approaches;
+    values["loose"] = pieces;
+    reasoning_request request;
+    request.instructions = fill_prompt(prompts().text("brief.txt"), values) + "\n\n" + fill_prompt(prompt_file("director-loose.txt", ""), values);
+    request.input = "Return only the requested JSON document. The attached images are " + images + ".";
+    request.schema = loose_schema();
+    request.schema_name = "offcut_loose";
+    request.images = input.images;
+    const int sheets = input.sheets;
+    return structured_call<std::vector<approach_revision>>(
+        endpoint, parent, std::move(request), "plan for the loose pieces", "loose.json",
+        [&](std::string_view text) { return validate_loose(text, plan, colours, loose, sheets); }, cancel);
 }
 likeness_verdict director_likeness(const director_endpoint& endpoint, const director_input& input, const composition_plan& plan,
                                    const composition_approach& approach, const std::string& parent, const std::atomic_bool* cancel)

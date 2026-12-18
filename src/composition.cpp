@@ -325,7 +325,93 @@ raster apply_approach(const raster& drawing, const composition_plan& plan, const
         if (const auto& area = plan.areas[i]; a.area_layer[i] >= 0 && area.seed < label.size() && label[area.seed] == area.colour && !seen[area.seed])
             for (const size_t p : area_at(label, drawing.width, drawing.height, area.seed, seen))
                 layer[p] = uint8_t(a.area_layer[i]);
+    for (const auto& piece : a.placed)
+        for (const auto p : piece.pixels)
+            if (p < layer.size() && piece.layer < int(a.cards.size()))
+                layer[p] = uint8_t(piece.layer);
     return painted(drawing, layer, a.cards);
+}
+namespace
+{
+std::string json_text(const std::string& s)
+{
+    std::string out = "\"";
+    for (const char c : s)
+        if (c == '"' || c == '\\')
+            (out += '\\') += c;
+        else
+            out += uint8_t(c) < 32 ? ' ' : c;
+    return out + '"';
+}
+std::string layer_list(const std::vector<int>& layers)
+{
+    std::string out = "[";
+    for (const int l : layers)
+        out += (out.size() > 1 ? "," : "") + std::to_string(l + 1);
+    return out + "]";
+}
+std::string text_list(const std::vector<std::string>& list)
+{
+    std::string out = "[";
+    for (const auto& s : list)
+        out += (out.size() > 1 ? "," : "") + json_text(s);
+    return out + "]";
+}
+}  // namespace
+std::string approach_json(const composition_plan& plan, const composition_approach& a)
+{
+    std::string out = std::format("{{\"title\":{},\"idea\":{},\"layers\":[", json_text(a.title), json_text(a.idea));
+    for (size_t i = 0; i < a.layers.size(); ++i)
+        out += std::format("{}{{\"what\":{},\"card\":\"#{:02x}{:02x}{:02x}\"}}", i ? "," : "", json_text(a.layers[i]), a.cards[i][0], a.cards[i][1],
+                           a.cards[i][2]);
+    out += "],\"colours\":[";
+    for (size_t c = 0; c < a.layer_of.size(); ++c)
+        out += std::format("{}{{\"id\":\"c{}\",\"layer\":{},\"as\":\"{}\"}}", c ? "," : "", c + 1, a.layer_of[c] + 1, a.hole[c] ? "hole" : "card");
+    for (size_t i = 0; i < plan.areas.size() && i < a.area_layer.size(); ++i)
+    {
+        size_t nth = 0;  // its letter: areas are listed colour by colour
+        while (nth < i && plan.areas[i - nth - 1].colour == plan.areas[i].colour)
+            ++nth;
+        if (a.area_layer[i] >= 0)
+            out += std::format(",{{\"id\":\"c{}{}\",\"layer\":{},\"as\":\"card\"}}", plan.areas[i].colour + 1, char('a' + nth), a.area_layer[i] + 1);
+    }
+    return out + "],\"holes\":" + text_list(a.holes) + ",\"supports\":" + text_list(a.supports) + ",\"changes\":" + json_text(a.changes) + "}";
+}
+std::string loose_json(const std::vector<planned_piece>& pieces)
+{
+    std::string out = "[";
+    for (const auto& p : pieces)
+    {
+        const auto& l = p.piece;
+        out += std::format("{}{{\"id\":\"{}\",\"layer\":{},\"share_percent\":{:.1f},\"extent\":[{:.2f},{:.2f},{:.2f},{:.2f}],\"seen_against\":{},"
+                           "\"held_on\":{},\"tab\":{},\"now\":\"{}\"}}",
+                           out.size() > 1 ? "," : "", p.id, l.layer + 1, l.share * 100, l.left, l.top, l.right, l.bottom, layer_list(l.around),
+                           layer_list(l.held_on),
+                           p.tab_mm < 0 ? std::string("null") : std::format("{{\"mm\":{:.1f},\"covers\":{},\"cuts_in_two\":{}}}", p.tab_mm, layer_list(l.covers), layer_list(l.cuts_through)),
+                           p.still_loose ? "loose" : "solved by your last revision; decide it again with this one");
+    }
+    return out + "]";
+}
+std::vector<uint32_t> pixels_of_piece(const raster& applied, const rgb& card, const loose_piece& piece, int grid_w, int grid_h)
+{
+    // Its place on the grid and a little round it: the sheets' outlines are
+    // smoothed, so the drawing's edge may lie just outside.
+    std::vector<uint8_t> close(size_t(grid_w) * grid_h);
+    for (const auto p : piece.pixels)
+        for (int dy = -2; dy <= 2; ++dy)
+            for (int dx = -2; dx <= 2; ++dx)
+                if (const int x = int(p) % grid_w + dx, y = int(p) / grid_w + dy; x >= 0 && y >= 0 && x < grid_w && y < grid_h)
+                    close[size_t(y) * grid_w + x] = 1;
+    std::vector<uint32_t> out;
+    for (int y = 0; y < applied.height; ++y)
+        for (int x = 0; x < applied.width; ++x)
+        {
+            const size_t p = size_t(y) * applied.width + x;
+            const size_t cell = (size_t(y) * 2 + 1) * grid_h / (size_t(applied.height) * 2) * grid_w + (size_t(x) * 2 + 1) * grid_w / (size_t(applied.width) * 2);
+            if (close[cell] && applied.rgba[p * 4] == card[0] && applied.rgba[p * 4 + 1] == card[1] && applied.rgba[p * 4 + 2] == card[2])
+                out.push_back(uint32_t(p));
+        }
+    return out;
 }
 std::string approach_instructions(const composition_plan& plan, const composition_approach& a)
 {
@@ -346,6 +432,8 @@ std::string approach_instructions(const composition_plan& plan, const compositio
         for (const auto& s : a.supports)
             out += "- " + s + "\n";
     }
+    if (!a.joined.empty())
+        out += "Short tabs of their own card already join the pieces that would be loose: keep every one of those joints, drawn as a natural part of the shape.\n";
     if (a.changes.find_first_not_of(" \t\r\n") != std::string::npos)
         out += "Changes to make: " + a.changes + "\n";
     out += "Keep the scene: " + plan.scene + " " + plan.composition + "\nThese must stay recognisable:\n";

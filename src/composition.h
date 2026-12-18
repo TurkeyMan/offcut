@@ -8,6 +8,7 @@
 #include <array>
 #include <string>
 #include <vector>
+#include "loose.h"
 #include "project.h"
 #include "transform.h"
 namespace offcut
@@ -55,6 +56,16 @@ struct composition_approach
     std::vector<uint8_t> hole;
     // Areas placed apart from their colour (composition_plan::areas), or -1.
     std::vector<int> area_layer;
+    // Loose pieces decided one by one: the drawing's own pixels that show
+    // another layer whatever their colour, and the pieces (on the sheets'
+    // grid) Offcut may join with a tab.
+    struct placed_piece
+    {
+        int layer = 0;
+        std::vector<uint32_t> pixels;
+    };
+    std::vector<placed_piece> placed;
+    std::vector<std::vector<uint32_t>> joined;
     std::vector<std::string> holes, supports;  // in words
     std::string changes;                       // for the illustrator
 };
@@ -72,6 +83,26 @@ struct composition_plan
     std::vector<area> areas;
     std::string json;
 };
+// A loose piece of an approach, as the planner is told of it.
+struct planned_piece
+{
+    std::string id;  // "p1"
+    loose_piece piece;
+    std::vector<uint32_t> drawn;  // its pixels in the drawing
+    bool still_loose = true;      // false: the last revision solved it, and the next must decide it again
+    double tab_mm = -1;           // the join's length, when it's short enough to offer
+};
+struct piece_choice
+{
+    std::string id, as;  // "hole", "move" or "join"
+    int layer = 0;       // 0 the front
+};
+struct approach_revision
+{
+    int approach = 0;  // its place in the plan, 0 the first
+    composition_approach revised;
+    std::vector<piece_choice> pieces;
+};
 // The likeness check of one result.
 struct likeness_verdict
 {
@@ -86,6 +117,12 @@ raster apply_approach(const raster& drawing, const composition_plan&, const comp
 // The illustrator's instructions for an approach: its layers, holes,
 // supports and changes, and what must survive.
 std::string approach_instructions(const composition_plan&, const composition_approach&);
+// An approach as the planner writes it (JSON), and its loose pieces for it.
+std::string approach_json(const composition_plan&, const composition_approach&);
+std::string loose_json(const std::vector<planned_piece>&);
+// The drawing's pixels that show a loose piece: `applied` is the approach's
+// picture (apply_approach) and `card` the piece's colour in it.
+std::vector<uint32_t> pixels_of_piece(const raster& applied, const rgb& card, const loose_piece&, int grid_w, int grid_h);
 // For the planner: [{"id":"c1","colour":"#785478","share_percent":11.6,...}].
 std::string drawing_colours_json(const std::vector<drawing_colour>&);
 // Each pixel given the `to` colour of its nearest `from` colour, at the

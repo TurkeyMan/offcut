@@ -619,7 +619,12 @@ After the user picks a composition in Describe, and a planning model is set, the
   - If that result is clean and alike, it is shown as it is, and nothing is drawn.
   - Otherwise the illustrator redraws from it, following the approach (`approach_instructions`), for at most three tries.
 - **Areas.** A colour with separate areas (a garland and an envelope in one yellow) lists each area, and the plan can put an area on a layer of its own.
-- **Loose pieces** over 0.1% of the picture count as problems in this round and go back to the illustrator to be joined. They are not moved back a layer, where they would take that layer's colour.
+- **Loose pieces** are solved in the plan, before anything is drawn (`solve_loose`, `director-loose.txt`).
+  - A hole is not a loose piece: the deeper layer that shows through carries on behind. A piece is loose only when nothing holds its own sheet there, even hidden behind a nearer one.
+  - Offcut builds each approach, measures its loose pieces over 0.1% of the picture, and asks the planner what each should be, in this order: a **hole** showing a deeper layer of the right colour; **moved** to a layer that holds it; or **joined** with a short tab of its own card. The planner can revise the approach's layers to make room.
+  - Offcut builds the revision and checks it again, asking at most twice. A revision is kept only if it leaves less loose.
+  - What's left with a gap of 4 mm or less is joined by Offcut, here and after each redraw, unless the tab would cut another shape in two. The rest go to the illustrator. They are never moved back a layer unseen, where they would take that layer's colour.
+  - `offcut --check-plan` does all this with a saved plan and a saved answer, and sends nothing.
 - **Bands.** A picture that isn't the shape the model draws in is sent with plain grey bands, which are taken off the reply. Cropping the reply instead cut off the sides, more on every redraw.
 - **Likeness** (`director-likeness.txt`). Each clean result is built and shown with the pick. It passes only if the scene is the same, and every key item is still identifiable and not cut off. A failure goes back to the illustrator with what to change.
 - **The round shows** only the results that are clean and alike. If none are, it shows the best of them.

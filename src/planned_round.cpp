@@ -1,4 +1,5 @@
 #include "planned_round.h"
+#include <algorithm>
 #include <climits>
 #include <format>
 #include "auto_loop.h"
@@ -35,10 +36,12 @@ refined refine_until_clean(const project& base, uint32_t item, std::shared_ptr<p
         const auto& v = current();
         const int issues = std::max(0, v.issues);
         std::string unlike;
+        bool checked = false;
         if (!issues && alike)
             try
             {
                 unlike = alike(scratch);
+                checked = true;
             }
             catch (const ai_cancelled&)
             {
@@ -56,14 +59,16 @@ refined refine_until_clean(const project& base, uint32_t item, std::shared_ptr<p
             best.upload = made_by;
             best.issues = issues;
             best.alike = is_alike;
+            best.checked = checked;
             best.unlike = unlike;
         }
         log.note(step, issues       ? std::format("{}: {} {} left", label, issues, issues == 1 ? "problem" : "problems")
                        : !is_alike ? std::format("{}: clean, but not the picture: {}", label, unlike)
-                                   : std::format("{}: clean{}", label, alike ? " and alike" : ""));
+                                   : std::format("{}: clean{}", label, checked ? " and alike" : ""));
         feedback = issues      ? "Problems found (each circled in magenta in problems.png; the circles only point, never draw them): " + v.findings +
-                                     " Join each loose piece to the border or to a shape of its own colour, or redraw it so it is held; don't drop it or "
-                                     "recolour it."
+                                     " A loose piece that should be an opening is drawn in the colour of the layer behind that shows through it. Any other is "
+                                     "joined to the border or to a shape of its own colour, or redrawn so it is held: don't drop it, and don't give it "
+                                     "another thing's colour."
                    : !is_alike ? "It no longer reads as the picture the user picked. " + unlike
                                : "";
         return !issues && is_alike;
@@ -83,6 +88,7 @@ refined refine_until_clean(const project& base, uint32_t item, std::shared_ptr<p
         auto r = request_ai_image(*u, key, parent, cancel);
         apply_ai_result(scratch, *u, r);
         tidy_locally(scratch, item, 2, nullptr, small_loose);
+        join_loose(scratch, item, plain_tab_mm, nullptr, true);
         if (judge(r, u, std::format("try {}", t + 1)) || t + 1 == tries)
             break;
         if (cancel && cancel->load())
@@ -119,10 +125,31 @@ planned_refinements plan_refinements(const project& r, uint32_t item, uint32_t v
     const auto depth = estimate_picture_depth(picked.image);
     const auto colours = drawing_colours(picked.image, depth ? &*depth : nullptr);
     planned_refinements out;
-    out.plan = std::make_shared<const composition_plan>(director_composition(planner, in, colours, utf8(parent), cancel.get()));
-    for (const auto& a : out.plan->approaches)
+    auto plan = director_composition(planner, in, colours, utf8(parent), cancel.get());
+    const auto ask = [&](const composition_plan& now, const std::vector<std::vector<planned_piece>>& loose,
+                         const std::vector<std::shared_ptr<const project>>& bases)
     {
-        auto b = std::make_shared<const project>(planned_base(r, item, version, *out.plan, a));
+        auto li = in;
+        li.images.resize(1);
+        for (size_t i = 0; i < loose.size(); ++i)
+            if (!loose[i].empty())
+            {
+                validation marks;
+                for (const auto& k : loose[i])
+                    if (k.still_loose)
+                        marks.floating.push_back({k.piece.layer, (k.piece.left + k.piece.right) / 2 * dimensions(r.options).w,
+                                                  (k.piece.top + k.piece.bottom) / 2 * dimensions(r.options).h, k.piece.pixels.size()});
+                const auto built = built_picture(*bases[i], item);
+                li.images.push_back(upload_image(std::format("approach-{}.png", i + 1), mark_problems(built, marks, built.width, built.height)));
+            }
+        return director_loose(planner, li, now, colours, loose, utf8(parent), cancel.get());
+    };
+    out.bases = solve_loose(r, item, version, plan, ask, cancel.get(), &out.loose);
+    out.plan = std::make_shared<const composition_plan>(std::move(plan));
+    for (size_t n = 0; n < out.plan->approaches.size(); ++n)
+    {
+        const auto& a = out.plan->approaches[n];
+        const auto& b = out.bases[n];
         const auto& bl = b->layers[size_t(b->find_layer(item))];
         const auto* bv = find_version(bl, bl.version);
         auto way = approach_instructions(*out.plan, a);
@@ -142,7 +169,6 @@ planned_refinements plan_refinements(const project& r, uint32_t item, uint32_t v
         choose_ai_account(u, drawer);
         out.uploads.push_back(std::make_shared<prepared_ai_upload>(std::move(u)));
         out.ways.push_back(std::move(way));
-        out.bases.push_back(b);
         out.checks.push_back(
             [planner, in, plan = out.plan, a, item, parent, cancel](const project& s)
             {

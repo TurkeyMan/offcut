@@ -593,6 +593,8 @@ void editor_window::start_round(choose_round round, uint32_t item, uint32_t vers
                                            std::string titles;
                                            for (const auto& a : planned.plan->approaches)
                                                titles += (titles.empty() ? "" : " · ") + a.title;
+                                           if (!planned.loose.empty())
+                                               titles += " (" + planned.loose + ")";
                                            bases = std::move(planned.bases);
                                            checks = std::move(planned.checks);
                                            *drawn = std::move(planned.uploads);

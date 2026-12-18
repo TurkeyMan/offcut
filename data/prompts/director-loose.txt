@@ -1,0 +1,35 @@
+# Loose pieces in a composition plan. Sent to the reasoning model after
+# director-composition.txt, when Offcut has applied its approaches to the
+# drawing and found card that nothing holds. The planner decides, piece by
+# piece, and revises those approaches, before anything is redrawn.
+#
+# The images are the picked drawing, then each approach with loose pieces as
+# Offcut built it, its loose pieces circled in magenta.
+#
+# brief.txt is sent before this file, filled, by Offcut (not a placeholder).
+# Placeholders: {sheets} {min_width} {colours} {scene} {composition} {items}
+# {approaches} {loose}
+Your task now: Offcut applied your plan's approaches to the drawing and built them. Some have pieces of card that nothing holds: they would fall out. Decide what each one should be, and revise those approaches so every piece is held, before anyone redraws the picture.
+
+The scene: {scene}
+The composition: {composition}
+The key items:
+{items}
+
+The drawing's colours, measured by Offcut:
+{colours}
+
+The approaches to revise, as they stand:
+{approaches}
+
+Their loose pieces, measured by Offcut. layer: the layer whose card it is now. seen_against: the deeper layers around it. held_on: the layers on which it would be held, if it were that layer's card instead. tab: the shortest join to held card of its own layer, its length, the layers it would cover, and cuts_in_two: those with a shape it would cut in two (null when it is too long to join).
+{loose}
+
+For each piece, think about what it is in the picture, then choose the first of these that is right:
+1. "hole": it is not really a piece of card. It should be an opening through which a deeper layer shows (an eye, a window, a seam, a gap, a light or dark detail inside a shape), and a deeper layer already has the right colour for it. Give that layer. Don't use it only to be rid of a piece: it takes that layer's colour, so a robot's purple ear on a yellow layer turns yellow and is lost.
+2. "move": it is card, but on the wrong layer. A garland behind the figures doesn't belong on the sheet in front of them. Give the layer where it is held and has the right colour. Usually that needs the layers changed: make room for it (merge two layers that can share one, reorder them, give it a card colour of its own) and keep the number of layers within {sheets}.
+3. "join": it is foreground card and belongs where it is. Offcut adds the short tab, in its own card. Only for a piece with a tab, and only where the tab looks natural: not across an eye, a face or another key item, and not where it cuts a thing in two, such as an antenna from its head (cuts_in_two warns of this; look at what is cut, since cutting an outline or a gap is fine). When a thin outline cuts a part off from its own body, a join is usually right: it leaves a gap in the outline.
+
+Reply with a revision for every approach listed: its number; the approach in full as it should now be (title, idea, layers, colours, holes, supports, changes, with the same rules as before: every colour id mapped, areas such as c1a mapped apart where they differ, every layer behind the first used, card colours clearly different); and pieces: each of its listed pieces once, with the choice and, for "hole" and "move", the layer in your revised layers (for "join", the piece's own layer in them). A piece's choice wins over the colour map for that piece. "why": a few words.
+
+Change nothing that already works, keep the approach's idea, and keep the approaches different from each other. Check your revision the way Offcut will: each area of card must touch the frame, or card of its own layer that does, or run hidden behind a nearer layer to it.

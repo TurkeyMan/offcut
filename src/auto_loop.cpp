@@ -8,6 +8,7 @@
 #include "director_helpers.h"
 #include "export.h"
 #include "image_io.h"
+#include "loose.h"
 #include "versions.h"
 namespace offcut
 {
@@ -598,6 +599,16 @@ raster auto_overlay(const std::vector<cut_layer>& cuts, const validation& v)
 }
 namespace
 {
+// Rebuilt, and what Offcut finds written on the version.
+void recheck(project& p, uint32_t item, uint32_t version)
+{
+    const auto checked = rebuild_sheets(p);
+    auto* t = find_version(item_of(p, item), version);
+    t->issues = checked.count();
+    t->findings = describe_findings(checked, p.options);
+    t->measurements = measurements_json(checked, p.options);
+    t->score = auto_round_score(t->measurements);
+}
 // A local edit of the item's current version (`before` to `after`, on the
 // sheets' grid, in its palette) as a new version on top of it, painted onto
 // the drawing at its own resolution, rebuilt and checked.
@@ -615,13 +626,7 @@ void add_local_version(project& p, uint32_t item, const item_version& from, cons
     made.notes = from.notes;
     made.created = now_iso();
     made.explanation = explanation;
-    const auto id = add_version(item_of(p, item), std::move(made));
-    const auto checked = rebuild_sheets(p);
-    auto* t = find_version(item_of(p, item), id);
-    t->issues = checked.count();
-    t->findings = describe_findings(checked, p.options);
-    t->measurements = measurements_json(checked, p.options);
-    t->score = auto_round_score(t->measurements);
+    recheck(p, item, add_version(item_of(p, item), std::move(made)));
 }
 }  // namespace
 director_input composition_input(const project& p, uint32_t item, uint32_t version, const std::string& instructions)
@@ -660,15 +665,12 @@ project planned_base(const project& from, uint32_t item, uint32_t version, const
     made.explanation = approach.idea;
     const auto id = add_version(l, std::move(made));
     p.options.connect = false;  // a loose piece is a problem to solve, not to move back unseen
-    const auto checked = rebuild_sheets(p);
-    auto* t = find_version(item_of(p, item), id);
-    t->issues = checked.count();
-    t->findings = describe_findings(checked, p.options);
-    t->measurements = measurements_json(checked, p.options);
-    t->score = auto_round_score(t->measurements);
+    recheck(p, item, id);
+    if (!approach.joined.empty())
+        join_loose(p, item, longest_tab_mm, &approach.joined);
     return p;
 }
-raster built_picture(const project& p, uint32_t item)
+std::vector<std::array<uint8_t, 3>> sheet_colours(const project& p, uint32_t item)
 {
     const auto& l = item_of(p, item);
     const auto* v = find_version(l, l.version);
@@ -679,7 +681,182 @@ raster built_picture(const project& p, uint32_t item)
         palette = palette_in_use(flatten(p.layers, p.options), palette);
     if (palette.size() != p.cuts.size())
         throw std::runtime_error("The sheets don't match the drawing's colours.");
-    return snapped_picture(p.cuts, palette);
+    return palette;
+}
+raster built_picture(const project& p, uint32_t item)
+{
+    return snapped_picture(p.cuts, sheet_colours(p, item));
+}
+int join_loose(project& p, uint32_t item, double longest_mm, const std::vector<std::vector<uint32_t>>* only, bool as_version)
+{
+    int joined = 0;
+    const double scale = working_scale(p.options);
+    // Again after each round: a join can leave a piece with a shorter way.
+    for (int pass = 0; pass < 3; ++pass)
+    {
+        rebuild_sheets(p);
+        const auto palette = sheet_colours(p, item);
+        const auto front = front_layers(p.cuts);
+        const auto before = snapped_picture(p.cuts, palette);
+        auto after = before;
+        int now = 0;
+        for (const auto& piece : loose_pieces(p.cuts))
+        {
+            if (piece.gap < 0 || piece.gap > longest_mm * scale || (!only && !piece.cuts_through.empty()))
+                continue;
+            if (only)
+            {
+                std::vector<uint8_t> mine(front.size());
+                for (const auto q : piece.pixels)
+                    mine[q] = 1;
+                const auto wanted = [&](const std::vector<uint32_t>& w)
+                {
+                    const auto on = std::ranges::count_if(w, [&](uint32_t q) { return q < mine.size() && mine[q]; });
+                    return size_t(on) * 2 > std::min(w.size(), piece.pixels.size());
+                };
+                if (std::ranges::none_of(*only, wanted))
+                    continue;
+            }
+            const auto& c = palette[size_t(piece.layer)];
+            for (const auto q : tab_pixels(piece, front, before.width, before.height, p.options.bridge_mm * scale * 1.6))
+                std::copy_n(c.begin(), 3, after.rgba.begin() + std::ptrdiff_t(q) * 4);
+            ++now;
+        }
+        if (!now)
+            break;
+        joined += now;
+        auto& l = item_of(p, item);
+        auto* v = find_version(l, l.version);
+        if (as_version)
+            add_local_version(p, item, item_version(*v), before, after, "Offcut's tidy",
+                              std::format("Offcut joined {} loose {}, no AI.", now, now == 1 ? "piece" : "pieces"));
+        else
+        {
+            v->image = paint_changes(v->image, before, after);
+            recheck(p, item, l.version);
+        }
+    }
+    return joined;
+}
+std::vector<std::shared_ptr<const project>> solve_loose(const project& from, uint32_t item, uint32_t version, composition_plan& plan,
+                                                        const loose_planner& ask, const std::atomic_bool* cancel, std::string* said)
+{
+    const size_t count = plan.approaches.size();
+    const auto g = dimensions(from.options);
+    const double scale = working_scale(from.options);
+    std::vector<std::shared_ptr<const project>> bases(count);
+    const auto build = [&](const composition_approach& a) { return std::make_shared<const project>(planned_base(from, item, version, plan, a)); };
+    const auto amount = [](const std::vector<loose_piece>& pieces)
+    {
+        double sum = 0;
+        for (const auto& p : pieces)
+            sum += p.share;
+        return sum;
+    };
+    const auto overlaps = [](const std::vector<uint32_t>& a, const std::vector<uint32_t>& b)
+    {
+        std::vector<uint32_t> both;  // both are in order
+        std::ranges::set_intersection(a, b, std::back_inserter(both));
+        return both.size() * 2 > std::min(a.size(), b.size());
+    };
+    // Each approach's pieces, those solved included: a revision can change
+    // what the layers are, so it decides all of them again.
+    std::vector<std::vector<planned_piece>> known(count);
+    int found = 0;
+    const auto look = [&](size_t i)
+    {
+        const auto loose = loose_pieces(bases[i]->cuts);
+        for (auto& k : known[i])
+            k.still_loose = false;
+        const auto& l = bases[i]->layers[size_t(bases[i]->find_layer(item))];
+        const auto colours = sheet_colours(*bases[i], item);
+        for (const auto& piece : loose)
+        {
+            const double gap = piece.gap < 0 ? -1 : piece.gap / scale, offered = gap <= longest_tab_mm ? gap : -1;
+            const auto old = std::ranges::find_if(known[i], [&](const planned_piece& k) { return overlaps(k.piece.pixels, piece.pixels); });
+            if (old != known[i].end())
+            {
+                old->still_loose = true;
+                old->tab_mm = offered;
+                old->piece = piece;
+                continue;
+            }
+            planned_piece p;
+            p.id = std::format("p{}", known[i].size() + 1);
+            p.piece = piece;
+            p.tab_mm = offered;
+            p.drawn = pixels_of_piece(find_version(l, l.version)->image, colours.at(size_t(piece.layer)), piece, g.w, g.h);
+            known[i].push_back(std::move(p));
+            ++found;
+        }
+        return loose;
+    };
+    std::vector<double> left(count);
+    for (size_t i = 0; i < count; ++i)
+        bases[i] = build(plan.approaches[i]), left[i] = amount(look(i));
+    std::string trouble;
+    for (int round = 0; round < 2 && ask && std::ranges::any_of(left, [](double x) { return x > 0; }); ++round)
+    {
+        if (cancel && cancel->load())
+            throw ai_cancelled();
+        auto loose = known;
+        for (size_t i = 0; i < count; ++i)
+            if (left[i] <= 0)
+                loose[i].clear();
+        std::vector<approach_revision> revisions;
+        try
+        {
+            revisions = ask(plan, loose, bases);
+        }
+        catch (const ai_cancelled&)
+        {
+            throw;
+        }
+        catch (const std::exception& e)
+        {
+            trouble = e.what();
+            break;
+        }
+        for (auto& r : revisions)
+        {
+            const auto i = size_t(r.approach);
+            for (const auto& c : r.pieces)
+                for (const auto& k : known[i])
+                    if (k.id == c.id)
+                    {
+                        r.revised.placed.push_back({c.layer, k.drawn});
+                        if (c.as == "join")
+                            r.revised.joined.push_back(k.piece.pixels);
+                    }
+            auto base = build(r.revised);
+            if (const double now = amount(loose_pieces(base->cuts)); now < left[i])
+            {
+                plan.approaches[i] = std::move(r.revised);
+                bases[i] = std::move(base);
+                left[i] = now;
+                look(i);
+            }
+        }
+    }
+    int still = 0, joined = 0;
+    for (size_t i = 0; i < count; ++i)
+        if (left[i] > 0)
+        {
+            auto b = *bases[i];
+            joined += join_loose(b, item, plain_tab_mm);
+            still += int(loose_pieces(b.cuts).size());
+            bases[i] = std::make_shared<const project>(std::move(b));
+        }
+    if (said && found)
+    {
+        *said = std::format("{} loose {} found before drawing, {}", found, found == 1 ? "piece" : "pieces",
+                            still ? std::format("{} left for the illustrator", still) : "all solved in the plan");
+        if (joined)
+            *said += std::format("; Offcut joined {}", joined);
+        if (still && !trouble.empty())
+            *said += "; the planner couldn't help: " + trouble;
+    }
+    return bases;
 }
 pick_review review_pick(project& p, uint32_t item, const auto_roles::director_call& critique, const std::string& plan,
                         const std::filesystem::path& parent, const std::atomic_bool* cancel)

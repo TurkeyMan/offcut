@@ -67,7 +67,8 @@ struct refined
     ai_result result;  // the finished drawing (tidied), as a version's pixels
     std::shared_ptr<prepared_ai_upload> upload;
     int issues = 0;
-    bool alike = true;   // passed the likeness check (or there was none)
+    bool alike = true;   // not failed by the likeness check
+    bool checked = false;  // the likeness check was made: only clean results are
     std::string unlike;  // when not: what was lost
 };
 // With `base_counts`, the base's current version (a plan applied by Offcut)
@@ -85,6 +86,7 @@ struct planned_refinements
     std::vector<std::string> ways;
     std::vector<std::shared_ptr<const project>> bases;
     std::vector<likeness_check> checks;
+    std::string loose;  // what became of the plan's loose pieces, in words; empty: it had none
 };
 planned_refinements plan_refinements(const project&, uint32_t item, uint32_t version, const std::string& instructions, const director_endpoint& planner,
                                      const ai_account& drawer, const std::filesystem::path& parent, std::shared_ptr<std::atomic_bool> cancel);

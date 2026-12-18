@@ -108,6 +108,79 @@ raster issue_overlay(const sheet_result& sheets, const validation& v)
 }  // namespace
 namespace
 {
+// A project with the drawing as its picked version.
+struct picked_drawing
+{
+    project p;
+    uint32_t item = 0, version = 0;
+};
+picked_drawing pick_drawing(const std::filesystem::path& file, int layers, const std::string& about)
+{
+    const auto image = read_image(file, 2048).image;
+    picked_drawing out;
+    auto& p = out.p;
+    p.name = "Plan round";
+    p.options = new_project_options(image);
+    p.options.layers = std::clamp(layers, 2, 12);
+    auto u = prepare_describe(p, about.empty() ? std::string("the picture") : about);
+    const auto [w, h] = drawing_size(image, p.options.width_mm, p.options.height_mm);
+    u.composition = fit_raster(image, w, h);
+    ai_result picked;
+    picked.image = u.composition;
+    auto& l = p.layers[size_t(apply_ai_result(p, u, picked))];
+    l.notes = about;
+    out.item = l.id, out.version = l.version;
+    return out;
+}
+// offcut --check-plan <drawing> <plan.json> <out-dir> [layers] [loose.json]:
+// a saved composition plan applied and built, with its loose pieces listed,
+// then solved with a saved answer if given. Nothing is sent.
+int check_plan_command(int argc, char** argv)
+{
+    if (argc < 5 || argc > 7)
+        throw std::runtime_error("Usage: offcut --check-plan <drawing> <plan.json> <out-dir> [layers] [loose.json]");
+    const auto text = [](const std::filesystem::path& file)
+    {
+        std::ifstream in(file, std::ios::binary);
+        if (!in)
+            throw std::runtime_error("Can't read " + utf8(file));
+        return std::string(std::istreambuf_iterator<char>(in), {});
+    };
+    const auto out = from_utf8(argv[4]);
+    std::filesystem::create_directories(out);
+    const auto [p, item, version] = pick_drawing(from_utf8(argv[2]), argc >= 6 ? std::atoi(argv[5]) : 5, {});
+    const auto& drawing = find_version(p.layers[size_t(p.find_layer(item))], version)->image;
+    const auto colours = drawing_colours(drawing);
+    auto plan = validate_composition_plan(text(from_utf8(argv[3])), colours, p.options.layers);
+    std::string listed = "colours " + drawing_colours_json(colours) + "\n", said;
+    int asked = 0;
+    const auto ask = [&, &item = item, &p = p](const composition_plan& now, const std::vector<std::vector<planned_piece>>& loose,
+                                               const std::vector<std::shared_ptr<const project>>& bases) -> std::vector<approach_revision>
+    {
+        ++asked;
+        for (size_t i = 0; i < loose.size(); ++i)
+        {
+            write_png(built_picture_or_render(*bases[i], item), out / std::format("approach-{}-ask-{}.png", i + 1, asked));
+            if (!loose[i].empty())
+                listed += std::format("ask {}, approach {}: {}\n  {}\n", asked, i + 1, loose_json(loose[i]), approach_json(now, now.approaches[i]));
+        }
+        if (argc < 7 || asked > 1)
+            throw std::runtime_error("no saved answer");
+        return validate_loose(text(from_utf8(argv[6])), now, colours, loose, p.options.layers);
+    };
+    const auto bases = solve_loose(p, item, version, plan, ask, nullptr, &said);
+    for (size_t n = 0; n < bases.size(); ++n)
+    {
+        write_png(built_picture_or_render(*bases[n], item), out / std::format("approach-{}-planned.png", n + 1));
+        const auto& l = bases[n]->layers[size_t(bases[n]->find_layer(item))];
+        const auto* v = find_version(l, l.version);
+        write_png(v->image, out / std::format("approach-{}-base.png", n + 1));
+        listed += std::format("{}. {}: {} problems. {}\n", n + 1, plan.approaches[n].title, v->issues, v->findings);
+    }
+    write(out / "check.txt", listed + said + "\n");
+    std::cout << listed << said << "\n";
+    return 0;
+}
 // offcut --plan-round <drawing> <out-dir> [layers] [what it shows]: Describe's
 // planned refinement round on a drawing, as if just picked, with the
 // configured planning and drawing entries (this spends on both). Writes each
@@ -126,28 +199,21 @@ int plan_round_command(int argc, char** argv)
         throw std::runtime_error("Set both 'Plans with' and 'Draws with' entries in Settings → AI providers.");
     const auto out = from_utf8(argv[3]);
     std::filesystem::create_directories(out);
-    const auto image = read_image(from_utf8(argv[2]), 2048).image;
-    project p;
-    p.name = "Plan round";
-    p.options = new_project_options(image);
-    p.options.layers = argc >= 5 ? std::clamp(std::atoi(argv[4]), 2, 12) : 5;
-    const std::string about = argc >= 6 ? argv[5] : "";
-    auto u = prepare_describe(p, about.empty() ? std::string("the picture") : about);
-    const auto [w, h] = drawing_size(image, p.options.width_mm, p.options.height_mm);
-    u.composition = fit_raster(image, w, h);
-    ai_result picked;
-    picked.image = u.composition;
-    const int index = apply_ai_result(p, u, picked);
-    p.layers[size_t(index)].notes = about;
-    const auto item = p.layers[size_t(index)].id, version = p.layers[size_t(index)].version;
+    const auto pick = pick_drawing(from_utf8(argv[2]), argc >= 5 ? std::atoi(argv[4]) : 5, argc >= 6 ? argv[5] : "");
+    const auto& p = pick.p;
+    const auto item = pick.item, version = pick.version;
     write_png(built_picture_or_render(p, item), out / "pick-built.png");
     auto cancel = std::make_shared<std::atomic_bool>(false);
     round_log log;
     const auto plan_step = log.add("Planning with " + planner->reasoning_model);
     std::cout << "Planning with " << planner->reasoning_model << "…" << std::endl;
     auto planned = plan_refinements(p, item, version, {}, director_endpoint_for(*planner), *drawer, out, cancel);
-    log.done(plan_step);
+    log.done(plan_step, planned.loose);
+    if (!planned.loose.empty())
+        std::cout << planned.loose << std::endl;
     write(out / "plan.json", planned.plan->json);
+    for (size_t n = 0; n < planned.bases.size(); ++n)
+        write_png(built_picture_or_render(*planned.bases[n], item), out / std::format("approach-{}-planned.png", n + 1));
     const auto key = load_account_key(*drawer);
     std::vector<std::future<refined>> pending;
     for (size_t n = 0; n < planned.uploads.size(); ++n)
@@ -174,7 +240,9 @@ int plan_round_command(int argc, char** argv)
             apply_ai_result(shown, *done.upload, kept);
             write_png(done.result.image, out / std::format("approach-{}-drawing.png", n + 1));
             write_png(built_picture_or_render(shown, item), out / std::format("approach-{}-built.png", n + 1));
-            summary += std::format("{}. {}: {} problems, {}\n", n + 1, a.title, done.issues, done.alike ? "alike" : "not alike: " + done.unlike);
+            summary += std::format("{}. {}: {} problems, {}\n", n + 1, a.title, done.issues, !done.checked ? "likeness not checked"
+                                                                                                  : done.alike  ? "alike"
+                                                                                                                : "not alike: " + done.unlike);
         }
         catch (const std::exception& e)
         {
@@ -191,14 +259,14 @@ int plan_round_command(int argc, char** argv)
 }  // namespace
 int director_command(int argc, char** argv)
 {
-    if (argc >= 2 && std::string_view(argv[1]) == "--plan-round")
+    if (const std::string_view command = argc >= 2 ? argv[1] : ""; command == "--plan-round" || command == "--check-plan")
         try
         {
-            return plan_round_command(argc, argv);
+            return command == "--plan-round" ? plan_round_command(argc, argv) : check_plan_command(argc, argv);
         }
         catch (const std::exception& e)
         {
-            std::cerr << "offcut --plan-round: " << e.what() << '\n';
+            std::cerr << "offcut " << command << ": " << e.what() << '\n';
             return 1;
         }
     const bool signin = argc >= 2 && std::string_view(argv[1]) == "--chatgpt-sign-in";

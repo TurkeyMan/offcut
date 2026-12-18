@@ -64,6 +64,14 @@ std::vector<scene_take> director_takes(const director_endpoint&, const std::stri
 composition_plan director_composition(const director_endpoint&, const director_input&, const std::vector<drawing_colour>& colours,
                                       const std::string& parent, const std::atomic_bool* cancel);
 composition_plan validate_composition_plan(std::string_view json, const std::vector<drawing_colour>& colours, int sheets);
+// Loose pieces the approaches leave (`loose`, per approach): what each should
+// be, and those approaches revised. `input.images`: the drawing, then each
+// such approach with them marked.
+std::vector<approach_revision> director_loose(const director_endpoint&, const director_input&, const composition_plan&,
+                                              const std::vector<drawing_colour>& colours, const std::vector<std::vector<planned_piece>>& loose,
+                                              const std::string& parent, const std::atomic_bool* cancel);
+std::vector<approach_revision> validate_loose(std::string_view json, const composition_plan&, const std::vector<drawing_colour>& colours,
+                                              const std::vector<std::vector<planned_piece>>& loose, int sheets);
 // The likeness check: `input.images` are the picked drawing and the built
 // result; it passes only when every key item is identifiable and the scene is
 // the same.
