@@ -2041,6 +2041,36 @@ int main(int argc, char** argv)
                     const auto lost = validate_likeness(
                         R"({"items":[{"item":"robot","identifiable":false,"note":"merged into the wall"}],"same_scene":true,"scene_note":"","fix":"Make the robot a darker layer than the wall."})");
                     require(unmapped_rejected && kept.pass && !lost.pass && lost.lost.size() == 1 && lost.fix.contains("darker"), "A likeness verdict was misread");
+                    // The plan applied as a version of a copy of the project: at the
+                    // drawing's resolution, built and checked, and its built picture
+                    // keeps the robot apart from the wall, its eye a hole to the back.
+                    project t;
+                    t.options.layers = 3;
+                    t.options.width_mm = 300;
+                    t.options.height_mm = 200;
+                    auto u = prepare_describe(t, "a robot");
+                    u.palette = "#222244 #886688 #f0e0c0";
+                    u.composition = drawing;
+                    ai_result made;
+                    made.image = drawing;
+                    const int index = apply_ai_result(t, u, made);
+                    const auto item = t.layers[size_t(index)].id, picked = t.layers[size_t(index)].version;
+                    const auto planned = planned_base(t, item, picked, plan, plan.approaches[1]);
+                    const auto& pl = planned.layers[size_t(planned.find_layer(item))];
+                    const auto* pv = find_version(pl, pl.version);
+                    const auto built = built_picture(planned, item);
+                    const auto g = dimensions(planned.options);
+                    const auto at = [&](double fx, double fy)
+                    {
+                        const size_t i = (size_t(fy * g.h) * g.w + size_t(fx * g.w)) * 4;
+                        return rgb{built.rgba[i], built.rgba[i + 1], built.rgba[i + 2]};
+                    };
+                    require(pv && pv->parent == picked && pv->task.starts_with("Plan: ") && pv->image.width == w && pv->issues >= 0 &&
+                                t.layers[size_t(index)].version == picked && built.width == g.w && at(.5, .6) == rgb{0xf0, 0xe0, 0xc0} &&
+                                at(.45, .8) == rgb{0x88, 0x66, 0x88} && at(.15, .8) == rgb{0x88, 0x66, 0x88} && at(.5, .1) == rgb{0xf0, 0xe0, 0xc0},
+                            std::format("The plan wasn't applied as a version: task {}, {} wide, {} issues", pv ? pv->task : "-", pv ? pv->image.width : 0,
+                                        pv ? pv->issues : -1)
+                                .c_str());
                 }
                 // Four takes, each its own look and palette (a colour per layer).
                 const auto takes = prepare_describe_options(d, "a lighthouse");

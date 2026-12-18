@@ -319,52 +319,104 @@ std::string drawing_label(const prepared_ai_upload& u)
 // tidies and checks, and what's still wrong goes back to the AI the same
 // way, with the problems circled; at most `tries` drawings. All on a copy
 // of the project, so nothing is built until the user picks.
+// Whether a clean result is still the picture the user picked: empty when it
+// is, else what has to change (the likeness check).
+using likeness_check = std::function<std::string(const project&)>;
 struct refined
 {
     ai_result result;  // the finished drawing (tidied), as a version's pixels
     std::shared_ptr<prepared_ai_upload> upload;
     int issues = 0;
+    bool alike = true;   // passed the likeness check (or there was none)
+    std::string unlike;  // when not: what was lost
 };
+// With `base_counts`, the base's current version (a plan applied by Offcut)
+// is judged first, and kept as it is if it's clean and alike: nothing drawn.
 refined refine_until_clean(const project& base, uint32_t item, std::shared_ptr<prepared_ai_upload> first, const std::string& direction,
                            const ai_account& drawer, const std::string& key, const std::filesystem::path& parent, const std::atomic_bool* cancel,
-                           round_log& log, size_t step, int tries = 3)
+                           round_log& log, size_t step, const likeness_check& alike = {}, bool base_counts = false, int tries = 3)
 {
     project scratch = base;
     auto u = first;
     refined best;
     best.issues = INT_MAX;
+    best.alike = false;
+    std::string feedback;  // what the next try is told
+    const auto current = [&]() -> const item_version&
+    {
+        const int index = scratch.find_layer(item);
+        const auto* v = index < 0 ? nullptr : find_version(scratch.layers[size_t(index)], scratch.layers[size_t(index)].version);
+        if (!v)
+            throw std::runtime_error("The item being refined was removed.");
+        return *v;
+    };
+    // Judges the current version; true when it's done (clean and alike).
+    const auto judge = [&](const ai_result& r, const std::shared_ptr<prepared_ai_upload>& made_by, const std::string& label)
+    {
+        const auto& v = current();
+        const int issues = std::max(0, v.issues);
+        std::string unlike;
+        if (!issues && alike)
+            try
+            {
+                unlike = alike(scratch);
+            }
+            catch (const ai_cancelled&)
+            {
+                throw;
+            }
+            catch (const std::exception& e)
+            {
+                log.note(step, std::string("likeness not checked: ") + e.what());
+            }
+        const bool is_alike = unlike.empty();
+        if (std::pair(issues, !is_alike) < std::pair(best.issues, !best.alike))
+        {
+            best.result = r;
+            best.result.image = v.image;
+            best.upload = made_by;
+            best.issues = issues;
+            best.alike = is_alike;
+            best.unlike = unlike;
+        }
+        log.note(step, issues       ? std::format("{}: {} {} left", label, issues, issues == 1 ? "problem" : "problems")
+                       : !is_alike ? std::format("{}: clean, but not the picture: {}", label, unlike)
+                                   : std::format("{}: clean{}", label, alike ? " and alike" : ""));
+        feedback = issues ? "Problems found (each circled in magenta in problems.png; the circles only point, never draw them): " + v.findings : !is_alike ? "It no longer reads as the picture the user picked. " + unlike : "";
+        return !issues && is_alike;
+    };
+    if (base_counts)
+    {
+        // Offcut's own: nothing was drawn for it.
+        auto own = std::make_shared<prepared_ai_upload>(*first);
+        own->prompt = "Nothing was drawn: Offcut applied the composition plan's colour map to your pick.";
+        if (judge({}, own, "the plan applied as it is"))
+            return best;
+    }
     for (int t = 0; t < tries; ++t)
     {
+        if (cancel && cancel->load())
+            throw ai_cancelled();
         auto r = request_ai_image(*u, key, parent, cancel);
         apply_ai_result(scratch, *u, r);
         tidy_locally(scratch, item, 2, nullptr);
-        const int index = scratch.find_layer(item);
-        if (index < 0)
-            throw std::runtime_error("The item being refined was removed.");
-        const auto& l = scratch.layers[size_t(index)];
-        const auto* v = find_version(l, l.version);
-        const int issues = v ? std::max(0, v->issues) : 0;
-        if (issues < best.issues)
-        {
-            best.result = r;
-            best.result.image = v->image;
-            best.upload = u;
-            best.issues = issues;
-        }
-        log.note(step, issues ? std::format("try {}: {} {} left, trying again", t + 1, issues, issues == 1 ? "problem" : "problems")
-                              : std::format("clean after {} {}", t + 1, t ? "tries" : "try"));
-        if (!issues || t + 1 == tries)
+        if (judge(r, u, std::format("try {}", t + 1)) || t + 1 == tries)
             break;
         if (cancel && cancel->load())
             throw ai_cancelled();
-        auto next = prepare_refinement(scratch, item, l.version, ai_task::refine, direction + "\nProblems found: " + v->findings);
+        const auto& l = scratch.layers[size_t(scratch.find_layer(item))];
+        const auto* v = &current();
+        auto next = prepare_refinement(scratch, item, l.version, ai_task::refine, direction + "\n" + feedback);
         if (auto palette = parse_palette(v->palette); !palette.empty())
         {
             next.options.layers = int(palette.size());
             next.words.palette = std::move(palette);
         }
-        const auto g = dimensions(scratch.options);
-        attach_problems(next, mark_problems(v->image, validate_sheets(scratch.cuts, scratch.options, {}), g.w, g.h));
+        if (v->issues > 0)
+        {
+            const auto g = dimensions(scratch.options);
+            attach_problems(next, mark_problems(v->image, validate_sheets(scratch.cuts, scratch.options, {}), g.w, g.h));
+        }
         choose_ai_account(next, drawer);
         u = std::make_shared<prepared_ai_upload>(std::move(next));
     }
@@ -468,6 +520,10 @@ void editor_window::start_round(choose_round round, uint32_t item, uint32_t vers
     // one, built-in looks (a second four on Try again).
     const auto* planner = round == choose_round::takes ? planning_account(accounts) : nullptr;
     const std::optional<director_endpoint> plans = planner ? std::optional(director_endpoint_for(*planner)) : std::nullopt;
+    // Refinements are planned by it too, when there is one: what is card and
+    // what is a hole, four ways, each checked for likeness before it's shown.
+    const auto* composer = round == choose_round::fixes ? planning_account(accounts) : nullptr;
+    const std::optional<director_endpoint> composes = composer ? std::optional(director_endpoint_for(*composer)) : std::nullopt;
     // What the user sees named by number, for their words: the takes and
     // compositions in words (they're drawn fresh, not as edits, so they
     // don't cling to the old pictures); fixes also attach the old drawings.
@@ -590,7 +646,9 @@ void editor_window::start_round(choose_round round, uint32_t item, uint32_t vers
     auto key_of = test_key_ ? test_key_ : std::function<std::string(const ai_account&)>(load_account_key);
     static const char* doing[] = {"Drawing 4 different takes", "Drawing 4 compositions in your style",
                                   "Refining 4 ways until each is clean"};
-    const std::string what = plans ? std::string("Planning 4 takes, then drawing them") : doing[int(round)];
+    const std::string what = plans      ? std::string("Planning 4 takes, then drawing them")
+                             : composes ? std::string("Planning 4 ways to make your pick work as card, then refining each")
+                                        : doing[int(round)];
     // The canvas shows what's happening until the four arrive: the pick, if
     // there is one, beside a log of each step with its time.
     auto log = std::make_shared<round_log>();
@@ -614,7 +672,7 @@ void editor_window::start_round(choose_round round, uint32_t item, uint32_t vers
     const int token = rounds_token_;
     with_ai_folder(p,
                    [this, p, uploads, account, key_of, round, item, version, description, what, plans, finish, more, shown_words, tries,
-                    token, log, directions, drawing, instruction](std::filesystem::path parent)
+                    token, log, directions, drawing, instruction, composes](std::filesystem::path parent)
                    {
                        if (token != rounds_token_)
                            return;
@@ -632,7 +690,7 @@ void editor_window::start_round(choose_round round, uint32_t item, uint32_t vers
                        app_.task(
                            p, std::format("{} with {} · {}…", what, account.name, uploads.front()->endpoint.model),
                            [drawn, parent, account, key_of, results, plans, finish, description, more, round, shown_words, log, directions, drawing, item,
-                            left](project& r)
+                            left, composes, version, instruction](project& r)
                            {
                                std::string key;
                                try
@@ -667,6 +725,81 @@ void editor_window::start_round(choose_round round, uint32_t item, uint32_t vers
                                            r.activity = std::string("Planning the takes failed, so these are Offcut's own looks: ") + e.what() + " ";
                                        }
                                    }
+                                   // Refinements, planned: per drawing, the copy of the
+                                   // project it starts from (its approach applied) and
+                                   // its likeness check. Else Offcut's four fixed ways.
+                                   auto ways = directions;
+                                   std::vector<std::shared_ptr<const project>> bases;
+                                   std::vector<likeness_check> checks;
+                                   if (round == choose_round::fixes && composes)
+                                   {
+                                       const auto step = log->add(std::format("Planning what is card and what is a hole, four ways, with {}", composes->model));
+                                       try
+                                       {
+                                           const auto in = composition_input(r, item, version,
+                                                                             instruction + (more.empty() ? "" : (instruction.empty() ? "" : "\n") + more));
+                                           const auto& picked = *find_version(r.layers[size_t(r.find_layer(item))], version);
+                                           const auto depth = estimate_picture_depth(picked.image);
+                                           const auto colours = drawing_colours(picked.image, depth ? &*depth : nullptr);
+                                           const auto plan = std::make_shared<const composition_plan>(
+                                               director_composition(*composes, in, colours, utf8(parent), r.cancel.get()));
+                                           std::string titles;
+                                           std::vector<std::shared_ptr<prepared_ai_upload>> planned;
+                                           std::vector<std::string> planned_ways;
+                                           for (const auto& a : plan->approaches)
+                                           {
+                                               titles += (titles.empty() ? "" : " · ") + a.title;
+                                               auto b = std::make_shared<const project>(planned_base(r, item, version, *plan, a));
+                                               const auto& bl = b->layers[size_t(b->find_layer(item))];
+                                               const auto* bv = find_version(bl, bl.version);
+                                               auto way = approach_instructions(*plan, a);
+                                               auto u = prepare_refinement(*b, item, bl.version, ai_task::refine,
+                                                                           way + (bv->issues > 0 ? "\nProblems found (each circled in magenta in problems.png; the circles "
+                                                                                                   "only point, never draw them): " + bv->findings
+                                                                                                 : std::string()));
+                                               u.options.layers = int(a.cards.size());
+                                               u.words.palette = a.cards;
+                                               assemble(u);
+                                               if (bv->issues > 0)
+                                               {
+                                                   const auto g = dimensions(b->options);
+                                                   attach_problems(u, mark_problems(bv->image, validate_sheets(b->cuts, b->options, {}), g.w, g.h));
+                                               }
+                                               // On Try again the user's words went to the planner, not
+                                               // the old pictures to the illustrator.
+                                               choose_ai_account(u, drawing);
+                                               planned.push_back(std::make_shared<prepared_ai_upload>(std::move(u)));
+                                               planned_ways.push_back(std::move(way));
+                                               bases.push_back(b);
+                                               checks.push_back(
+                                                   [composes, in, plan, a, item, parent, cancel = r.cancel](const project& s)
+                                                   {
+                                                       auto li = in;
+                                                       li.images = {in.images.front(), upload_image("built.png", built_picture(s, item))};
+                                                       const auto verdict = director_likeness(*composes, li, *plan, a, utf8(parent), cancel.get());
+                                                       if (verdict.pass)
+                                                           return std::string();
+                                                       std::string lost;
+                                                       for (const auto& x : verdict.lost)
+                                                           lost += (lost.empty() ? "" : "; ") + x;
+                                                       return (lost.empty() ? std::string() : "Lost: " + lost + ". ") + verdict.fix;
+                                                   });
+                                           }
+                                           *drawn = std::move(planned);
+                                           ways = std::move(planned_ways);
+                                           log->done(step, titles);
+                                       }
+                                       catch (const ai_cancelled&)
+                                       {
+                                           throw;
+                                       }
+                                       catch (const std::exception& e)
+                                       {
+                                           bases.clear();
+                                           checks.clear();
+                                           log->done(step, std::string("failed, so Offcut's four fixed ways instead: ") + e.what(), true);
+                                       }
+                                   }
                                    const auto& uploads = *drawn;
                                    key = key_of(account);
                                    // Each drawing is its own request, all at once.
@@ -679,19 +812,24 @@ void editor_window::start_round(choose_round round, uint32_t item, uint32_t vers
                                        const auto& u = uploads[n];
                                        const auto step = log->add(std::format("{}. Drawing {} with {}", n + 1, drawing_label(*u), u->endpoint.model));
                                        pending.push_back(std::async(std::launch::async,
-                                                                    [u, &key, &parent, &r, log, step, base, n, directions, drawing, item, left]
+                                                                    [u, &key, &parent, &r, log, step, base, n, ways, drawing, item, left, bases, checks, version]
                                                                     {
                                                                         try
                                                                         {
                                                                             if (base)
                                                                             {
-                                                                                auto done = refine_until_clean(*base, item, u, directions.at(n), drawing, key, parent,
-                                                                                                               r.cancel.get(), *log, step);
-                                                                                (*left)[n] = done.issues;
+                                                                                const bool planned = n < bases.size();
+                                                                                auto done = refine_until_clean(planned ? *bases[n] : *base, item, u, ways.at(n), drawing, key,
+                                                                                                               parent, r.cancel.get(), *log, step,
+                                                                                                               planned ? checks[n] : likeness_check{}, planned);
+                                                                                // Shown only clean and alike; else counted as left.
+                                                                                (*left)[n] = done.issues + (done.alike ? 0 : 1);
                                                                                 *u = *done.upload;
-                                                                                log->done(step, done.issues ? std::format("best has {} {} left", done.issues,
-                                                                                                                          done.issues == 1 ? "problem" : "problems")
-                                                                                                            : "clean");
+                                                                                u->parent = version;  // a refinement of the pick
+                                                                                log->done(step, done.issues  ? std::format("best has {} {} left", done.issues,
+                                                                                                                           done.issues == 1 ? "problem" : "problems")
+                                                                                                : !done.alike ? "clean, but it lost the picture: " + done.unlike
+                                                                                                              : "clean");
                                                                                 return done.result;
                                                                             }
                                                                             auto made = u->images.empty() ? request_ai_options(*u, 1, key, parent, r.cancel.get()).at(0)
@@ -882,33 +1020,28 @@ void editor_window::pick_option(int i, bool stop)
         int issues = 0;
         std::string instruction;  // the director's, for the refinements
         std::string verdict;
+        bool planned = false;  // refined by the composition plan, whatever the check found
     };
     auto out = std::make_shared<kept>();
     auto weak = std::weak_ptr<void>(alive_);
     const int token = rounds_token_;
-    // A composition that Offcut finds problems in goes to the director first
-    // (the planning model): it sees the picture as layers, so it tells a
-    // show-through window from a loose piece, fixes what it can here, and
-    // says what a redraw has to change. Without one, Offcut's own tidy.
-    std::optional<director_endpoint> reviewer;
-    std::filesystem::path folder;
+    // With a planning model, a composition goes on to be planned as it was
+    // drawn: the refinement round decides what is card and what is a hole
+    // (four ways), so it is always refined, even when it builds as it is
+    // (building can lose detail a check of the pieces can't see). Without
+    // one, Offcut tidies it and refines what's still wrong.
+    bool planned = false;
     if (round == choose_round::compositions && !stop)
         try
         {
-            if (const auto* planner = planning_account(ai_accounts_now()))
-                if (const auto f = ai_folder(*p))
-                {
-                    reviewer = director_endpoint_for(*planner);
-                    folder = *f;
-                }
+            planned = planning_account(ai_accounts_now()) != nullptr;
         }
         catch (const std::exception&)
         {
         }
-    const std::string plan = chosen_style_ ? "The style the user chose for this picture: " + chosen_style_->words.look : std::string();
     app_.task(
-        p, stop ? "Making the layers from your pick…" : reviewer ? "Reviewing your pick…" : "Checking your pick…",
-        [upload, result, description, out, reviewer, folder, plan](project& r)
+        p, stop ? "Making the layers from your pick…" : "Checking your pick…",
+        [upload, result, description, out, planned](project& r)
         {
             const auto before = r.step;
             const bool new_item = !upload->item;
@@ -924,40 +1057,16 @@ void editor_window::pick_option(int i, bool stop)
                 const auto* v = find_version(it, it.version);
                 return v ? std::max(0, v->issues) : 0;
             };
-            if (reviewer && issues() > 0)
-            {
-                try
-                {
-                    std::error_code ec;
-                    std::filesystem::create_directories(folder, ec);
-                    const auto review = review_pick(
-                        r, id, [&](const director_input& in, const std::filesystem::path& parent, const std::atomic_bool* cancel)
-                        { return director_critique(*reviewer, in, utf8(parent), cancel); }, plan, folder, r.cancel.get());
-                    out->verdict = review.verdict;
-                    said = review.explain;
-                    if (review.verdict == "refine" || review.verdict == "replan")
-                        out->instruction = !review.instruction.empty() ? review.instruction : review.explain + " Keep everything else as it is.";
-                    if (!review.where.empty() && !out->instruction.empty())
-                        out->instruction += " The places: " + review.where + ".";
-                }
-                catch (const ai_cancelled&)
-                {
-                    throw;
-                }
-                catch (const std::exception& e)
-                {
-                    said = std::string("The director's review failed, so Offcut checked it alone: ") + e.what();
-                }
-            }
             // Offcut tidies the geometry itself (thin parts, loose pieces),
-            // unless the director asked for a redraw: then the redraw settles it.
-            if (out->instruction.empty() && issues() > 0)
+            // unless the plan will settle it.
+            if (issues() > 0 && !planned)
                 tidy_locally(r, id, 2, &said);
             auto& kept_item = r.layers[size_t(r.find_layer(id))];
             r.step = before;
             out->item = id;
             out->version = kept_item.version;
             out->issues = issues();
+            out->planned = planned;
             if (!said.empty())
                 r.activity = said + (out->issues ? std::format(" {} still to refine.", out->issues) : " Nothing left to refine.");
         },
@@ -974,7 +1083,7 @@ void editor_window::pick_option(int i, bool stop)
                 return;
             }
             // One refinement round: after it, Layers, saying what's left.
-            if (out->issues && round != choose_round::fixes)
+            if ((out->issues || out->planned) && round != choose_round::fixes)
                 start_round(choose_round::fixes, out->item, out->version, {}, out->instruction);
             else
             {

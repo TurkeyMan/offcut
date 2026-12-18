@@ -197,12 +197,42 @@ raster recolour(const raster& drawing, const std::vector<rgb>& from, const std::
 {
     if (!drawing.valid() || from.empty() || from.size() != to.size())
         throw std::runtime_error("The colour map doesn't match.");
-    raster out = drawing;
+    if (from.size() > 255)
+        throw std::runtime_error("Too many colours to map.");
+    const int w = drawing.width, h = drawing.height;
+    std::vector<uint8_t> label(size_t(w) * h), next;
     nearest_cache nearest{from, {}};
-    for (size_t p = 0; p + 3 < out.rgba.size(); p += 4)
+    for (size_t p = 0; p < label.size(); ++p)
+        label[p] = uint8_t(nearest(drawing.rgba.data() + p * 4));
+    // An antialiased edge between two colours can be nearest a third: a
+    // sliver a pixel wide along the edge, which would be a thread of card.
+    // Two 3×3 passes give each such pixel to its neighbours' majority.
+    std::vector<int> votes(from.size());
+    for (int pass = 0; pass < 2; ++pass)
     {
-        const auto& c = to[size_t(nearest(out.rgba.data() + p))];
-        out.rgba[p] = c[0], out.rgba[p + 1] = c[1], out.rgba[p + 2] = c[2], out.rgba[p + 3] = 255;
+        next = label;
+        for (int y = 0; y < h; ++y)
+            for (int x = 0; x < w; ++x)
+            {
+                const size_t p = size_t(y) * w + x;
+                std::ranges::fill(votes, 0);
+                for (int dy = -1; dy <= 1; ++dy)
+                    for (int dx = -1; dx <= 1; ++dx)
+                        if (x + dx >= 0 && x + dx < w && y + dy >= 0 && y + dy < h)
+                            ++votes[label[size_t(y + dy) * w + x + dx]];
+                if (votes[label[p]] > 2)
+                    continue;
+                const auto best = std::ranges::max_element(votes) - votes.begin();
+                if (votes[size_t(best)] >= 4)
+                    next[p] = uint8_t(best);
+            }
+        label.swap(next);
+    }
+    raster out{w, h, std::vector<uint8_t>(label.size() * 4)};
+    for (size_t p = 0; p < label.size(); ++p)
+    {
+        const auto& c = to[label[p]];
+        out.rgba[p * 4] = c[0], out.rgba[p * 4 + 1] = c[1], out.rgba[p * 4 + 2] = c[2], out.rgba[p * 4 + 3] = 255;
     }
     return out;
 }

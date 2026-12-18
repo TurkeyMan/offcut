@@ -604,6 +604,26 @@ one undo step per round: `show_through`, `push_back`, `merge_colours`,
 `map_colour`, `remove`, `thicken`, `set_sheet_count`, `set_card`,
 `extend_to_frame`, `extract`.
 
+### Composition plan
+
+After the user picks a composition in Describe, and a planning model is set, the drawing is planned before it's refined. It is not reviewed or tidied first.
+
+- **Why.** Depth sorting alone can't make a picture into card. Floating details are best kept as holes cut through nearer card, showing a deeper sheet's colour. Snapping a drawing to one colour per sheet merged shades used for different things, like the robots and the wall behind them, so the robots vanished while the sheets still "built".
+- **Colours.** Offcut lists the colours the drawing actually uses (`drawing_colours`). For each it records the share of the picture, the centre and extent, the number of pieces, and how near it is from the depth model. Depth is passed only as that number, never as a picture.
+- **The plan** (`director-composition.txt`) states what must survive: the scene, the composition, and up to eight key items with what makes each recognisable. It then gives four approaches that solve the picture differently. Each approach has:
+  - layers near to far, with card colours;
+  - a colour map: every listed colour goes to the layer whose card shows there, as card or as a hole through the nearer layers;
+  - its holes and supports;
+  - the changes the illustrator must make.
+- **Each approach** is applied by Offcut at the drawing's resolution (`planned_base`) and built.
+  - If that result is clean and alike, it is shown as it is, and nothing is drawn.
+  - Otherwise the illustrator redraws from it, following the approach (`approach_instructions`), for at most three tries.
+- **Likeness** (`director-likeness.txt`). Each clean result is built and shown with the pick. It passes only if the scene is the same and every key item is still identifiable. A failure goes back to the illustrator with what to change.
+- **The round shows** only the results that are clean and alike. If none are, it shows the best of them.
+- **Without a planning model,** or if planning fails, the round uses Offcut's four fixed ways.
+
+Drafts are kept at the drawing's own resolution, and Offcut's local fixes are painted onto them with smooth edges. The image model is never sent the pixelated picture of the sheets.
+
 ### Using it
 
 **Auto** (Ctrl+G) is a split button: Auto · ▾ Local only · Plan only… ·

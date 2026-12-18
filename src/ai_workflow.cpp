@@ -418,6 +418,10 @@ void read_usage(item_version::role_usage& u, const std::string& json)
     u.output_tokens = number("output_tokens");
 }
 }  // namespace
+ai_image upload_image(std::string name, const raster& r)
+{
+    return {std::move(name), upload_png(r)};
+}
 int apply_ai_result(project& p, const prepared_ai_upload& u, const ai_result& r)
 {
     int index = -1;

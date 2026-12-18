@@ -167,6 +167,18 @@ pick_review review_pick(project&, uint32_t item, const auto_roles::director_call
 // version as the import snapped it, at the frame's working size (what
 // apply_local_ops takes).
 raster snapped_picture(const std::vector<cut_layer>& cuts, const std::vector<std::array<uint8_t, 3>>& palette);
+// The composition plan's part of Describe's refinement round (composition.h).
+// The planner's input for a version: the drawing, the box, the user's words
+// and `instructions` (the director's or the user's, for this round).
+director_input composition_input(const project&, uint32_t item, uint32_t version, const std::string& instructions);
+// A copy of the project with `approach` applied to the version's drawing (its
+// colour map, at the drawing's resolution) as a new current version, built
+// and checked: where its refinement starts, and a result in itself when it's
+// clean and alike.
+project planned_base(const project&, uint32_t item, uint32_t version, const composition_plan&, const composition_approach&);
+// The item's current version as the built box shows it: each sheet's
+// visible card in its palette colour, at the working size.
+raster built_picture(const project&, uint32_t item);
 // What Auto does with the providers configured: the loop (a director and an
 // illustrator), plan and arrange (a director only), one drawing from a
 // template (an illustrator only, today's Reimagine), or the local pipeline.

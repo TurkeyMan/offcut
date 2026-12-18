@@ -198,6 +198,9 @@ std::string describe_removed(const std::vector<piece_note>& removed, const trans
 // The sheets for the composition: by tone separation (palette snap) when an
 // AI illustration item shows an AI result, else by luminance bands (Auto).
 sheet_result make_sheets(const std::vector<layer>&, const transform_options&);
+// The colours of `palette` an AI drawing's sheets are made of: those it uses
+// (0.3% of the picture or more), and the front and backing always.
+std::vector<std::array<uint8_t, 3>> palette_in_use(const raster& picture, const std::vector<std::array<uint8_t, 3>>& palette);
 // Reimagine's prompt for the project as it is: the manual route's Copy
 // prompt and Export request, and what the Send dialog starts from.
 std::string ai_prompt(const project&);

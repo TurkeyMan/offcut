@@ -94,6 +94,8 @@ void attach_options(prepared_ai_upload&, const std::vector<raster>& shown);
 // Refinements: the drawing with its problems circled (mark_problems), as
 // problems.png after the upload's own images.
 void attach_problems(prepared_ai_upload&, const raster& marked);
+// A picture as it goes over the wire (at most 1024 px on the long side).
+ai_image upload_image(std::string name, const raster&);
 prepared_ai_upload prepare_describe(const project&, const std::string& description);
 // The layers a described scene is asked for, near to far.
 std::vector<std::string> describe_planes(int sheets);

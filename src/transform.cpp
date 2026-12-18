@@ -1714,6 +1714,29 @@ sheet_result said_moved(sheet_result r)
     return r;
 }
 }  // namespace
+std::vector<std::array<uint8_t, 3>> palette_in_use(const raster& picture, const std::vector<std::array<uint8_t, 3>>& palette)
+{
+    std::vector<size_t> uses(palette.size());
+    size_t sampled = 0;
+    for (size_t p = 0; p + 3 < picture.rgba.size(); p += 4 * 3)
+    {
+        size_t best = 0;
+        int best_d = INT_MAX;
+        for (size_t c = 0; c < palette.size(); ++c)
+        {
+            const int dr = picture.rgba[p] - palette[c][0], dg = picture.rgba[p + 1] - palette[c][1], db = picture.rgba[p + 2] - palette[c][2];
+            if (const int d = dr * dr + dg * dg + db * db; d < best_d)
+                best_d = d, best = c;
+        }
+        ++uses[best];
+        ++sampled;
+    }
+    std::vector<std::array<uint8_t, 3>> used;
+    for (size_t c = 0; c < palette.size(); ++c)
+        if (c == 0 || c + 1 == palette.size() || uses[c] * 1000 >= sampled * 3)
+            used.push_back(palette[c]);
+    return used;
+}
 sheet_result make_sheets(const std::vector<layer>& layers, const transform_options& o)
 {
     if (std::ranges::none_of(layers, [](const auto& s) { return s.visible && s.image.valid(); }))
@@ -1737,26 +1760,7 @@ sheet_result make_sheets(const std::vector<layer>& layers, const transform_optio
         // backing always), still front to back.
         if (!palette.empty())
         {
-            std::vector<size_t> uses(palette.size());
-            size_t sampled = 0;
-            for (size_t p = 0; p + 3 < picture.rgba.size(); p += 4 * 3)
-            {
-                size_t best = 0;
-                int best_d = INT_MAX;
-                for (size_t c = 0; c < palette.size(); ++c)
-                {
-                    const int dr = picture.rgba[p] - palette[c][0], dg = picture.rgba[p + 1] - palette[c][1], db = picture.rgba[p + 2] - palette[c][2];
-                    if (const int d = dr * dr + dg * dg + db * db; d < best_d)
-                        best_d = d, best = c;
-                }
-                ++uses[best];
-                ++sampled;
-            }
-            std::vector<std::array<uint8_t, 3>> used;
-            for (size_t c = 0; c < palette.size(); ++c)
-                if (c == 0 || c + 1 == palette.size() || uses[c] * 1000 >= sampled * 3)
-                    used.push_back(palette[c]);
-            palette = std::move(used);
+            palette = palette_in_use(picture, palette);
             kept.layers = int(palette.size());
         }
         auto imported = layers_from_illustration(picture, kept, palette, true);

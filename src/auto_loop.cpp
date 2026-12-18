@@ -78,6 +78,10 @@ layer& item_of(project& p, uint32_t id)
         throw std::runtime_error("The Auto item is no longer in the project.");
     return p.layers[size_t(i)];
 }
+const layer& item_of(const project& p, uint32_t id)
+{
+    return item_of(const_cast<project&>(p), id);
+}
 // Check: the version becomes current, the sheets are rebuilt from it
 // (snapped to its palette), and validation, measurements and score are
 // recorded on it.
@@ -620,6 +624,63 @@ void add_local_version(project& p, uint32_t item, const item_version& from, cons
     t->score = auto_round_score(t->measurements);
 }
 }  // namespace
+director_input composition_input(const project& p, uint32_t item, uint32_t version, const std::string& instructions)
+{
+    const auto* v = find_version(item_of(p, item), version);
+    if (!v)
+        throw std::runtime_error("The drawing to plan was removed.");
+    director_input in;
+    in.images = {{"drawing.png", upload_png(v->image)}};
+    in.style = p.ai_style;
+    in.notes = ai_notes(p);
+    in.instructions = instructions;
+    in.sheets = std::clamp(p.options.layers, 2, 32);
+    in.frame_width_mm = p.options.width_mm;
+    in.frame_height_mm = p.options.height_mm;
+    in.min_width_mm = p.options.bridge_mm;
+    in.border_widths_mm = borders(p.options);
+    in.layer_gap_mm = p.options.layer_gap_mm;
+    return in;
+}
+project planned_base(const project& from, uint32_t item, uint32_t version, const composition_plan& plan, const composition_approach& approach)
+{
+    project p = from;
+    auto& l = item_of(p, item);
+    const auto* v = find_version(l, version);
+    if (!v)
+        throw std::runtime_error("The drawing to plan was removed.");
+    item_version made;
+    made.parent = version;
+    made.image = apply_approach(v->image, plan, approach);
+    made.task = "Plan: " + approach.title;
+    made.palette = palette_text(approach.cards);
+    made.plan = plan.json;
+    made.style = v->style;
+    made.notes = v->notes;
+    made.created = now_iso();
+    made.explanation = approach.idea;
+    const auto id = add_version(l, std::move(made));
+    const auto checked = rebuild_sheets(p);
+    auto* t = find_version(item_of(p, item), id);
+    t->issues = checked.count();
+    t->findings = describe_findings(checked, p.options);
+    t->measurements = measurements_json(checked, p.options);
+    t->score = auto_round_score(t->measurements);
+    return p;
+}
+raster built_picture(const project& p, uint32_t item)
+{
+    const auto& l = item_of(p, item);
+    const auto* v = find_version(l, l.version);
+    if (!v || p.cuts.empty())
+        throw std::runtime_error("Nothing is built to show.");
+    auto palette = parse_palette(v->palette);
+    if (palette.size() != p.cuts.size() && !palette.empty())
+        palette = palette_in_use(flatten(p.layers, p.options), palette);
+    if (palette.size() != p.cuts.size())
+        throw std::runtime_error("The sheets don't match the drawing's colours.");
+    return snapped_picture(p.cuts, palette);
+}
 pick_review review_pick(project& p, uint32_t item, const auto_roles::director_call& critique, const std::string& plan,
                         const std::filesystem::path& parent, const std::atomic_bool* cancel)
 {
