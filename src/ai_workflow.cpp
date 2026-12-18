@@ -1,4 +1,5 @@
 #include "ai_workflow.h"
+#include <cstring>
 #include <algorithm>
 #include <chrono>
 #include <ctime>
@@ -340,13 +341,17 @@ void choose_ai_account(prepared_ai_upload& u, const ai_account& a)
     assemble(u);
 }
 // What the sheets are made from: the settings, and each image's version,
-// visibility and placement (an item's versions never change once made).
+// visibility and placement (an item's versions never change once made), and
+// its pixels' fingerprint: copies of a project share the cache, and a copy
+// worked on apart (a refinement's) makes versions with the same ids as
+// another's.
 struct sheet_inputs
 {
     transform_options options;
     struct item
     {
         uint32_t id, version;
+        uint64_t pixels;
         bool visible;
         image_transform transform;
         bool operator==(const item&) const = default;
@@ -365,7 +370,19 @@ sheet_result cached_sheets(project& p)
 {
     sheet_inputs in{p.options, {}};
     for (const auto& l : p.layers)
-        in.items.push_back({l.id, l.version, l.visible, l.transform});
+    {
+        const auto& r = current_pixels(l);
+        uint64_t h = 1469598103934665603ull ^ (uint64_t(r.width) << 32 | uint32_t(r.height));
+        size_t i = 0;
+        for (uint64_t word; i + 8 <= r.rgba.size(); i += 8)
+        {
+            std::memcpy(&word, r.rgba.data() + i, 8);
+            h = (h ^ word) * 1099511628211ull;
+        }
+        for (; i < r.rgba.size(); ++i)
+            h = (h ^ r.rgba[i]) * 1099511628211ull;
+        in.items.push_back({l.id, l.version, h, l.visible, l.transform});
+    }
     if (!p.sheets_made)
         p.sheets_made = std::make_shared<sheet_cache>();
     auto& cache = *p.sheets_made;

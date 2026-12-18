@@ -2055,7 +2055,17 @@ int main(int argc, char** argv)
                     made.image = drawing;
                     const int index = apply_ai_result(t, u, made);
                     const auto item = t.layers[size_t(index)].id, picked = t.layers[size_t(index)].version;
+                    // Two approaches on copies of one project (which share its sheet
+                    // cache) make versions with the same ids: each must still be
+                    // built from its own drawing.
+                    const auto other = planned_base(t, item, picked, plan, plan.approaches[0]);
                     const auto planned = planned_base(t, item, picked, plan, plan.approaches[1]);
+                    {
+                        const auto a = built_picture(other, item), b = built_picture(planned, item);
+                        const auto gg = dimensions(planned.options);
+                        const size_t i = (size_t(.8 * gg.h) * gg.w + size_t(.45 * gg.w)) * 4;
+                        require(a.rgba[i] == 0x22 && b.rgba[i] == 0x88, "Copies of a project shared each other's sheets");
+                    }
                     const auto& pl = planned.layers[size_t(planned.find_layer(item))];
                     const auto* pv = find_version(pl, pl.version);
                     const auto built = built_picture(planned, item);

@@ -13,6 +13,9 @@
 #include "versions.h"
 #include "auto_loop.h"
 #include "planned_round.h"
+#ifdef OFFCUT_HAS_DEPTH
+#include "depth.h"
+#endif
 namespace offcut
 {
 namespace
@@ -113,6 +116,9 @@ int plan_round_command(int argc, char** argv)
 {
     if (argc < 4 || argc > 6)
         throw std::runtime_error("Usage: offcut --plan-round <drawing> <out-dir> [layers] [what it shows]");
+#ifdef OFFCUT_HAS_DEPTH
+    install_depth_estimator();  // as the app does: the planner hears how near each colour is
+#endif
     const auto accounts = configured_ai_accounts();
     const auto* planner = planning_account(accounts);
     const auto* drawer = drawing_account(accounts);

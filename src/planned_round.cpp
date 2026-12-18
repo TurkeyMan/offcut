@@ -121,6 +121,7 @@ planned_refinements plan_refinements(const project& r, uint32_t item, uint32_t v
                                                           : std::string()));
         u.options.layers = int(a.cards.size());
         u.words.palette = a.cards;
+        u.words.planes = a.layers;  // what each layer carries, in this approach
         assemble(u);
         if (bv->issues > 0)
         {
