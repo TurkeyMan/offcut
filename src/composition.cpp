@@ -290,6 +290,12 @@ std::string drawing_colours_json(const std::vector<drawing_colour>& colours)
                            i ? "," : "", i + 1, c.colour[0], c.colour[1], c.colour[2], c.share * 100, c.x, c.y, c.left, c.top, c.right, c.bottom, c.pieces);
         if (c.nearness >= 0)
             out += std::format(",\"nearness\":{:.2f}", c.nearness);
+        std::string shades;
+        for (size_t k = 0; k < colours.size(); ++k)
+            if (k != i && std::hypot(colours[k].colour[0] - c.colour[0], colours[k].colour[1] - c.colour[1], colours[k].colour[2] - c.colour[2]) <= 2 * close_shades)
+                shades += std::format("{}\"c{}\"", shades.empty() ? "" : ",", k + 1);
+        if (!shades.empty())
+            out += ",\"close_to\":[" + shades + "]";
         if (!c.areas.empty())
         {
             out += ",\"areas\":[";
@@ -313,13 +319,13 @@ namespace offcut
 {
 namespace
 {
-// Pixels in no `finest` × `finest` square of their own layer, and areas too
-// small to be one, given to the nearest layer that has one.
-void drop_slivers(std::vector<uint8_t>& layer, int w, int h, int finest)
+// Which pixels lie in a k × k square of their own layer.
+std::vector<uint8_t> in_squares(const std::vector<uint8_t>& layer, int w, int h, int k)
 {
-    if (finest < 2 || w < finest || h < finest)
-        return;
     const size_t n = layer.size();
+    std::vector<uint8_t> kept(n);
+    if (w < k || h < k)
+        return kept;
     // The largest one-layer square ending at each pixel; those big enough
     // keep all their pixels.
     std::vector<int> side(n), cover((size_t(w) + 1) * (size_t(h) + 1));
@@ -329,14 +335,12 @@ void drop_slivers(std::vector<uint8_t>& layer, int w, int h, int finest)
             const size_t p = size_t(y) * w + x;
             const auto l = layer[p];
             side[p] = x && y && layer[p - 1] == l && layer[p - w] == l && layer[p - w - 1] == l ? std::min({side[p - 1], side[p - w], side[p - w - 1]}) + 1 : 1;
-            if (side[p] < finest)
+            if (side[p] < k)
                 continue;
             const auto at = [&](int cx, int cy) -> int& { return cover[size_t(cy) * (size_t(w) + 1) + size_t(cx)]; };
-            const int x0 = x + 1 - finest, y0 = y + 1 - finest;
+            const int x0 = x + 1 - k, y0 = y + 1 - k;
             ++at(x0, y0), --at(x + 1, y0), --at(x0, y + 1), ++at(x + 1, y + 1);
         }
-    std::vector<uint32_t> queue;
-    std::vector<uint8_t> kept(n);
     std::vector<int> above(size_t(w) + 1);
     for (int y = 0; y < h; ++y)
     {
@@ -349,6 +353,121 @@ void drop_slivers(std::vector<uint8_t>& layer, int w, int h, int finest)
                 kept[size_t(y) * w + x] = 1;
         }
     }
+    return kept;
+}
+// Details too thin to cut made `thick` pixels wide: a violin's bow, a sword, a
+// seam. Only what was drawn: at least a fifth of that wide, and an arm of a
+// shape of its layer or a line of some length. Thinner is the blend between
+// two colours, shorter a corner or a speck.
+void thicken_details(std::vector<uint8_t>& layer, int w, int h, int thick)
+{
+    const int drawn = std::max(3, int(std::lround(thick * .2)));
+    if (thick <= drawn || w < thick || h < thick)
+        return;
+    const size_t n = layer.size();
+    const auto wide = in_squares(layer, w, h, thick), real = in_squares(layer, w, h, drawn);
+    // Steps to another layer, diagonals counting one.
+    std::vector<int> depth(n);
+    const auto near = [&](size_t p, size_t q) { return layer[q] == layer[p] ? depth[q] + 1 : 1; };
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x)
+        {
+            const size_t p = size_t(y) * w + x;
+            int d = thick;
+            if (x)
+                d = std::min(d, near(p, p - 1));
+            if (y)
+                d = std::min(d, near(p, p - w));
+            if (x && y)
+                d = std::min(d, near(p, p - w - 1));
+            if (x + 1 < w && y)
+                d = std::min(d, near(p, p - w + 1));
+            depth[p] = d;
+        }
+    for (int y = h - 1; y >= 0; --y)
+        for (int x = w - 1; x >= 0; --x)
+        {
+            const size_t p = size_t(y) * w + x;
+            int d = depth[p];
+            if (x + 1 < w)
+                d = std::min(d, near(p, p + 1));
+            if (y + 1 < h)
+                d = std::min(d, near(p, p + w));
+            if (x + 1 < w && y + 1 < h)
+                d = std::min(d, near(p, p + w + 1));
+            if (x && y + 1 < h)
+                d = std::min(d, near(p, p + w - 1));
+            depth[p] = d;
+        }
+    std::vector<std::vector<uint32_t>> middles(256);  // by layer
+    std::vector<uint8_t> seen(n), keeps(n);  // keeps: a skull on a flag, not covered by the flag round it made thicker
+    for (size_t start = 0; start < n; ++start)
+    {
+        if (seen[start] || wide[start] || !real[start])
+            continue;
+        std::vector<uint32_t> part{uint32_t(start)};
+        seen[start] = 1;
+        bool arm = false;
+        int x0 = w, y0 = h, x1 = 0, y1 = 0;
+        for (size_t i = 0; i < part.size(); ++i)
+        {
+            const int x = int(part[i] % uint32_t(w)), y = int(part[i] / uint32_t(w));
+            x0 = std::min(x0, x), x1 = std::max(x1, x), y0 = std::min(y0, y), y1 = std::max(y1, y);
+            for (int dy = -1; dy <= 1; ++dy)
+                for (int dx = -1; dx <= 1; ++dx)
+                {
+                    if (x + dx < 0 || y + dy < 0 || x + dx >= w || y + dy >= h)
+                        continue;
+                    const size_t q = size_t(y + dy) * w + x + dx;
+                    if (layer[q] != layer[start])
+                        continue;
+                    arm |= wide[q] != 0;
+                    if (!seen[q] && !wide[q] && real[q])
+                        seen[q] = 1, part.push_back(uint32_t(q));
+                }
+        }
+        if (std::hypot(x1 - x0 + 1, y1 - y0 + 1) < thick * (arm ? 1.2 : 3.))
+            continue;
+        for (const auto p : part)
+        {
+            keeps[p] = !arm;
+            const int x = int(p % uint32_t(w)), y = int(p / uint32_t(w));
+            bool middle = true;
+            for (int dy = -1; dy <= 1 && middle; ++dy)
+                for (int dx = -1; dx <= 1 && middle; ++dx)
+                    if (x + dx >= 0 && y + dy >= 0 && x + dx < w && y + dy < h)
+                        if (const size_t q = size_t(y + dy) * w + x + dx; layer[q] == layer[p] && depth[q] > depth[p])
+                            middle = false;
+            if (middle)
+                middles[layer[p]].push_back(p);
+        }
+    }
+    // The nearest layer last: where two meet, it is what's seen.
+    for (size_t l = middles.size(); l-- > 0;)
+        for (const auto p : middles[l])
+        {
+            const int x = int(p % uint32_t(w)) - thick / 2, y = int(p / uint32_t(w)) - thick / 2;
+            for (int qy = std::max(0, y); qy < std::min(h, y + thick); ++qy)
+                for (int qx = std::max(0, x); qx < std::min(w, x + thick); ++qx)
+                    if (const size_t q = size_t(qy) * w + qx; !keeps[q])
+                        layer[q] = uint8_t(l);
+        }
+}
+// How wide a detail is made, in a drawing's pixels, `finest` being half the
+// Min. width: a little over it, as the sheets are cut on a coarser grid.
+int cuttable(int finest, int w, int h)
+{
+    return 2 * finest + (std::max(w, h) + 639) / 640;
+}
+// Pixels in no `finest` × `finest` square of their own layer, and areas too
+// small to be one, given to the nearest layer that has one.
+void drop_slivers(std::vector<uint8_t>& layer, int w, int h, int finest)
+{
+    if (finest < 2 || w < finest || h < finest)
+        return;
+    const size_t n = layer.size();
+    auto kept = in_squares(layer, w, h, finest);
+    std::vector<uint32_t> queue;
     // An area of one square and little more is still a speck.
     std::vector<uint8_t> seen(n);
     for (size_t p = 0; p < n; ++p)
@@ -467,9 +586,111 @@ int hold_to_plan(raster& redraw, const raster& planned, const std::vector<rgb>& 
                         card[size_t(y) * w + x] = uint8_t(best);
         ++put_back;
     }
+    if (finest > 1)
+        thicken_details(card, w, h, cuttable(finest, w, h));
     drop_slivers(card, w, h, finest);
     redraw = painted(redraw, card, cards);
     return put_back;
+}
+// Close shades that touch are one thing with a little shading: a small patch
+// on another layer than what it's on (a captain's coat a shade off the ship's)
+// goes with it, unless the plan placed it. A line (`thick` or narrower) does so
+// from further off than a patch, which may be a part meant to be seen: a
+// robot's ear in its darker purple.
+static void keep_shades_together(std::vector<uint8_t>& layer, const std::vector<uint8_t>& label, const std::vector<uint8_t>& decided,
+                                 const std::vector<rgb>& colours, int w, int h, int thick)
+{
+    const size_t n = layer.size(), k = colours.size();
+    std::vector<uint8_t> seen(n);
+    // Patches: everything joined through all but equal shades is one thing,
+    // and its small patches go to the layer most of it is on. Judged whole: a
+    // sail touches its ship only at the mast.
+    const auto spread = [&](size_t from, std::vector<uint8_t>& done, const auto& joins)
+    {
+        std::vector<uint32_t> out{uint32_t(from)};
+        done[from] = 1;
+        for (size_t i = 0; i < out.size(); ++i)
+        {
+            const size_t p = out[i];
+            const int x = int(p % size_t(w)), y = int(p / size_t(w));
+            for (const auto [there, q] : {std::pair{x > 0, p - 1}, {x + 1 < w, p + 1}, {y > 0, p - size_t(w)}, {y + 1 < h, p + size_t(w)}})
+                if (there && !done[q] && joins(p, q))
+                    done[q] = 1, out.push_back(uint32_t(q));
+        }
+        return out;
+    };
+    std::vector<uint8_t> equal(k * k), grouped(n);
+    for (size_t a = 0; a < k; ++a)
+        for (size_t b = 0; b < k; ++b)
+            equal[a * k + b] = apart(colours[a], colours[b]) <= close_shades * .75;
+    for (size_t start = 0; start < n; ++start)
+    {
+        if (grouped[start])
+            continue;
+        const auto thing = spread(start, grouped, [&](size_t p, size_t q) { return equal[label[p] * k + label[q]] != 0; });
+        std::vector<size_t> votes(256);
+        for (const auto p : thing)
+            ++votes[layer[p]];
+        const auto most = size_t(std::ranges::max_element(votes) - votes.begin());
+        if (votes[most] == thing.size())
+            continue;
+        for (const auto first : thing)
+        {
+            if (seen[first] || decided[first] || layer[first] == most)
+                continue;
+            const auto on = layer[first];
+            const auto patch = spread(first, seen, [&](size_t p, size_t q) { return !decided[q] && layer[q] == on && equal[label[p] * k + label[q]]; });
+            if (patch.size() * 4 < thing.size())
+                for (const auto p : patch)
+                    layer[p] = uint8_t(most);
+        }
+    }
+    std::ranges::fill(seen, uint8_t(0));
+    const auto was = layer;
+    for (size_t start = 0; start < n; ++start)
+    {
+        if (seen[start] || decided[start])
+            continue;
+        std::vector<uint32_t> patch{uint32_t(start)};
+        seen[start] = 1;
+        std::vector<size_t> beside(k * 256);  // what it touches: colour and layer
+        size_t edge = 0;
+        int x0 = w, y0 = h, x1 = 0, y1 = 0;
+        for (size_t i = 0; i < patch.size(); ++i)
+        {
+            const size_t p = patch[i];
+            const int x = int(p % size_t(w)), y = int(p / size_t(w));
+            x0 = std::min(x0, x), x1 = std::max(x1, x), y0 = std::min(y0, y), y1 = std::max(y1, y);
+            const auto visit = [&](size_t q)
+            {
+                if (label[q] != label[p] || was[q] != was[p])
+                    ++beside[size_t(label[q]) * 256 + was[q]], ++edge;
+                else if (!seen[q] && !decided[q])
+                    seen[q] = 1, patch.push_back(uint32_t(q));
+            };
+            if (x > 0)
+                visit(p - 1);
+            if (x + 1 < w)
+                visit(p + 1);
+            if (y > 0)
+                visit(p - size_t(w));
+            if (y + 1 < h)
+                visit(p + size_t(w));
+        }
+        if (patch.size() * 100 > n)
+            continue;
+        if (double(patch.size()) >= std::hypot(x1 - x0 + 1, y1 - y0 + 1) * thick)
+            continue;  // not a line
+        std::vector<size_t> votes(256);
+        for (size_t c = 0; c < k; ++c)
+            if (apart(colours[c], colours[label[start]]) <= close_shades)
+                for (size_t l = 0; l < 256; ++l)
+                    votes[l] += beside[c * 256 + l];
+        const auto most = size_t(std::ranges::max_element(votes) - votes.begin());
+        if (votes[most] * 2 > edge && most != was[start])
+            for (const auto p : patch)
+                layer[p] = uint8_t(most);
+    }
 }
 raster apply_approach(const raster& drawing, const composition_plan& plan, const composition_approach& a, int finest)
 {
@@ -480,15 +701,20 @@ raster apply_approach(const raster& drawing, const composition_plan& plan, const
     std::vector<uint8_t> layer(label.size());
     for (size_t p = 0; p < label.size(); ++p)
         layer[p] = uint8_t(a.layer_of[label[p]]);
-    std::vector<uint8_t> seen(label.size());
+    std::vector<uint8_t> seen(label.size()), decided(label.size());
+    for (size_t p = 0; p < label.size(); ++p)
+        decided[p] = label[p] < a.hole.size() && a.hole[label[p]];
     for (size_t i = 0; i < a.area_layer.size() && i < plan.areas.size(); ++i)
         if (const auto& area = plan.areas[i]; a.area_layer[i] >= 0 && area.seed < label.size() && label[area.seed] == area.colour && !seen[area.seed])
             for (const size_t p : area_at(label, drawing.width, drawing.height, area.seed, seen))
-                layer[p] = uint8_t(a.area_layer[i]);
+                layer[p] = uint8_t(a.area_layer[i]), decided[p] = 1;
+    keep_shades_together(layer, label, decided, plan.colours, drawing.width, drawing.height, std::max(1, cuttable(finest, drawing.width, drawing.height)));
     for (const auto& piece : a.placed)
         for (const auto p : piece.pixels)
             if (p < layer.size() && piece.layer < int(a.cards.size()))
                 layer[p] = uint8_t(piece.layer);
+    if (finest > 1)
+        thicken_details(layer, drawing.width, drawing.height, cuttable(finest, drawing.width, drawing.height));
     drop_slivers(layer, drawing.width, drawing.height, finest);
     return painted(drawing, layer, a.cards);
 }

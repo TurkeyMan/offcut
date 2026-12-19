@@ -1526,6 +1526,41 @@ size_t dissolve_outlines(tone_map& map, const transform_options& o)
             const size_t i = size_t(y) * w + x;
             stroke[i] = dark[i] && !wide[i] && !border(x, y, g);
         }
+    // Not a stroke: the thin parts of a dark shape (a violinist's arms and
+    // violin), card with one tone round most of it. An outline has another
+    // tone on either side.
+    {
+        std::vector<uint8_t> seen(dark.size());
+        std::vector<int> part;
+        for (size_t start = 0; start < dark.size(); ++start)
+        {
+            if (!stroke[start] || seen[start])
+                continue;
+            part.assign(1, int(start));
+            seen[start] = 1;
+            bool held = false;
+            std::vector<size_t> beside(256);
+            size_t sides = 0;
+            for (size_t q = 0; q < part.size(); ++q)
+            {
+                const int i = part[q], x = i % w, y = i / w;
+                for (int j : {x > 0 ? i - 1 : -1, x + 1 < w ? i + 1 : -1, y > 0 ? i - w : -1, y + 1 < h ? i + w : -1})
+                {
+                    if (j < 0)
+                        continue;
+                    if (!dark[j])
+                        ++beside[map.indices[j]], ++sides;
+                    else if (!stroke[j])
+                        held = true;
+                    else if (!seen[j])
+                        seen[j] = 1, part.push_back(j);
+                }
+            }
+            if (held && std::ranges::max(beside) * 10 >= sides * 7)
+                for (const int i : part)
+                    stroke[i] = 0;
+        }
+    }
     // Each stroke pixel takes the tone of the nearest pixel that isn't
     // stroke: a stroke between two fills splits down the middle; one along a
     // large dark shape joins it. A breadth-first flood from every non-stroke

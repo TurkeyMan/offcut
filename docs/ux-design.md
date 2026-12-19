@@ -625,6 +625,9 @@ After the user picks a composition in Describe, and a planning model is set, the
   - Offcut builds the revision and checks it again, asking at most three times. A revision is kept only if it leaves less loose.
   - A trapped piece sits between two things of one layer: spray in front of a ship, but behind the whale it rides on. On the near layer it is loose; on one behind the whale it cuts the ship loose. Offcut tells the planner what each move would cut loose, and the planner gives the three their own layers, or has the outer two touch through a gap.
   - A piece counts from twice the Min. width square, by real size and not share of the picture. A cannonball is small in a large picture, and is neither missed nor tidied away as a crumb.
+  - Thin details are made wide enough to cut, not dropped: a violin's bow, a sword, a branch, a seam. Only blends between colours, specks and corners go. On the front sheet a dark figure's arm isn't taken for an outline: an outline has a different tone on either side.
+  - An object drawn in nearly equal shades stays on one layer, the one most of it is on, unless the plan placed a part itself. Shades a step further apart are left, as they may be parts meant to be seen (a robot's ear).
+  - Between tries, one that still reads as the picture with at most two small flaws beats a clean one that lost its subject.
   - What's left with a gap of 4 mm or less is joined by Offcut, here and after each redraw, unless the tab would cut another shape in two. The rest go to the illustrator. They are never moved back a layer unseen, where they would take that layer's colour.
   - `offcut --check-plan` does all this with a saved plan and a saved answer, and sends nothing.
 - **Bands.** A picture that isn't the shape the model draws in is sent with plain grey bands, which are taken off the reply. Cropping the reply instead cut off the sides, more on every redraw.

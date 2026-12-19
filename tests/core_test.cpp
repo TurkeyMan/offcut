@@ -1070,6 +1070,16 @@ void test_ai_loop(const std::filesystem::path& folder)
         require(changed > 0 && map.indices[size_t(200) * g.w + g.w / 2 - 2] == 2 && map.indices[size_t(200) * g.w + g.w / 2 + 1] == 1 &&
                     map.indices[size_t(480) * g.w + 150] == before_big,
                 "Outline was not split between its fills, or a dark shape dissolved");
+        // An arm of a dark shape, one tone round it, isn't an outline.
+        tone_map arm{g.w, g.h, std::vector<uint8_t>(size_t(g.w) * g.h, 2)};
+        for (int y = 200; y < 300; ++y)
+            for (int x = 100; x < 200; ++x)
+                arm.indices[size_t(y) * g.w + x] = 0;
+        for (int y = 240; y < 248; ++y)
+            for (int x = 200; x < 270; ++x)
+                arm.indices[size_t(y) * g.w + x] = 0;
+        dissolve_outlines(arm, t);
+        require(arm.indices[size_t(244) * g.w + 260] == 0, "A dark figure's arm was dissolved as an outline");
         raster picture{90, 120, std::vector<uint8_t>(size_t(90) * 120 * 4, 255)};
         for (int y = 0; y < 120; ++y)
             for (int x = 0; x < 90; ++x)
@@ -2243,6 +2253,45 @@ int main(int argc, char** argv)
                                     if (clean.rgba[(size_t(y) * 120 + x) * 4] == back[0])
                                         ++(x < 70 ? left_ : right_);
                             require(left_ == 0 && right_ == 400, std::format("Specks weren't cleaned: {} left, the square {} of 400", left_, right_).c_str());
+                        }
+                        {
+                            // A bow on a figure, thinner than can be cut, is made wide
+                            // enough; a hairline on it still goes. A patch a shade off
+                            // the figure stays with it unless the plan placed it.
+                            const rgb coat{0x9c, 0x35, 0x5a}, hull{0x94, 0x32, 0x57};
+                            raster thin{320, 240, std::vector<uint8_t>(size_t(320) * 240 * 4, 255)};
+                            for (int y = 0; y < 240; ++y)
+                                for (int x = 0; x < 320; ++x)
+                                    paint_pixel(thin, x, y,
+                                                x >= 110 && x < 126 && y >= 170 && y < 186   ? coat
+                                                : x >= 60 && x < 160 && y >= 120             ? hull
+                                                : x >= 100 && x < 104 && y >= 60             ? hull
+                                                : x == 140 && y >= 60                        ? hull
+                                                                                             : air);
+                            composition_plan tp;
+                            tp.colours = {air, hull, coat};
+                            composition_approach ta;
+                            ta.cards = {{0x22, 0x44, 0x22}, body, back, air};
+                            ta.layer_of = {3, 1, 2};
+                            ta.hole.assign(3, 0);
+                            const auto at = [&](const raster& r, int x, int y)
+                            {
+                                const size_t i = (size_t(y) * 320 + x) * 4;
+                                return rgb{r.rgba[i], r.rgba[i + 1], r.rgba[i + 2]};
+                            };
+                            const auto made = apply_approach(thin, tp, ta, 6);
+                            int bow = 0, hair = 0;
+                            for (int x = 80; x < 125; ++x)
+                                bow += at(made, x, 80) == body;
+                            for (int x = 130; x < 155; ++x)
+                                hair += at(made, x, 80) == body;
+                            require(bow >= 12 && bow <= 15 && hair == 0, std::format("A bow came out {} wide, a hairline {}", bow, hair).c_str());
+                            require(at(made, 118, 178) == body, "A shade of the figure went to another layer");
+                            ta.placed.push_back({2, {}});
+                            for (int y = 170; y < 186; ++y)
+                                for (int x = 110; x < 126; ++x)
+                                    ta.placed[0].pixels.push_back(uint32_t(y * 320 + x));
+                            require(at(apply_approach(thin, tp, ta, 6), 118, 178) == back, "A patch the plan placed was moved");
                         }
                         // A tab that would cut a stem in two is known to.
                         std::vector<cut_layer> stack(3, {"", 100, 100, std::vector<uint8_t>(10000)});

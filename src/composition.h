@@ -33,6 +33,8 @@ struct drawing_colour
     };
     std::vector<area> areas;
 };
+// How far apart (in RGB) two shades can be and be one thing shaded.
+constexpr double close_shades = 14;
 // The drawing's flat colours, largest first: shades within a few steps of each
 // other are one colour, antialiased edges belong to their neighbours, and
 // colours under 0.1% of the picture are left out. `depth`, when given, says

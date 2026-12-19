@@ -2,11 +2,16 @@
 #include <algorithm>
 #include <climits>
 #include <format>
+#include <tuple>
 #include "auto_loop.h"
 #include "transform.h"
 #include "versions.h"
 namespace offcut
 {
+namespace
+{
+constexpr int small_flaws = 2;  // few enough that a result is still worth the likeness check
+}
 refined refine_until_clean(const project& base, uint32_t item, std::shared_ptr<prepared_ai_upload> first, const std::string& direction,
                            const ai_account& drawer, const std::string& key, const std::filesystem::path& parent, const std::atomic_bool* cancel,
                            round_log& log, size_t step, const likeness_check& alike, bool base_counts, int tries)
@@ -38,7 +43,9 @@ refined refine_until_clean(const project& base, uint32_t item, std::shared_ptr<p
         const int issues = std::max(0, v.issues) + int(strays.size());
         std::string unlike;
         bool checked = false;
-        if (!issues && alike)
+        // A small flaw is looked at too: the picture whole but for one thin
+        // spot is worth more than a clean one that lost its subject.
+        if (issues <= small_flaws && alike)
             try
             {
                 unlike = alike(scratch);
@@ -53,7 +60,9 @@ refined refine_until_clean(const project& base, uint32_t item, std::shared_ptr<p
                 log.note(step, std::string("likeness not checked: ") + e.what());
             }
         const bool is_alike = unlike.empty();
-        if (std::pair(issues, !is_alike) < std::pair(best.issues, !best.alike))
+        const auto rank = [](int problems, bool same, bool looked)
+        { return std::tuple(problems == 0 && same ? 0 : problems <= small_flaws && same && looked ? 1 : problems == 0 ? 2 : 3, problems, !same); };
+        if (rank(issues, is_alike, checked) < rank(best.issues, best.alike, best.checked))
         {
             best.result = r;
             best.result.image = v.image;
@@ -63,7 +72,7 @@ refined refine_until_clean(const project& base, uint32_t item, std::shared_ptr<p
             best.checked = checked;
             best.unlike = unlike;
         }
-        log.note(step, issues       ? std::format("{}: {} {} left", label, issues, issues == 1 ? "problem" : "problems")
+        log.note(step, issues       ? std::format("{}: {} {} left{}", label, issues, issues == 1 ? "problem" : "problems", !checked ? "" : is_alike ? ", alike" : ", and not the picture: " + unlike)
                        : !is_alike ? std::format("{}: clean, but not the picture: {}", label, unlike)
                                    : std::format("{}: clean{}", label, checked ? " and alike" : ""));
         std::string foreign;
@@ -75,7 +84,8 @@ refined refine_until_clean(const project& base, uint32_t item, std::shared_ptr<p
                    : issues    ? foreign + "Problems found (each circled in magenta in problems.png; the circles only point, never draw them): " + v.findings +
                                      " A loose piece that should be an opening is drawn in the colour of the layer behind that shows through it. Any other is "
                                      "joined to the border or to a shape of its own colour, or redrawn so it is held: don't drop it, and don't give it "
-                                     "another thing's colour."
+                                     "another thing's colour." +
+                                     (is_alike ? std::string() : " It also no longer reads as the picture the user picked. " + unlike)
                    : !is_alike ? "It no longer reads as the picture the user picked. " + unlike
                                : "";
         return !issues && is_alike;
