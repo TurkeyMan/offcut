@@ -769,12 +769,15 @@ likeness_verdict validate_likeness(std::string_view json)
     {
         properties(i, {"item", "identifiable", "cut_off", "note"});
         const bool cut = flag(field(i, "cut_off"));
-        if (!flag(field(i, "identifiable")) || cut)
+        const bool there = flag(field(i, "identifiable"));
+        v.missing += !there ? 2 : cut;
+        if (!there || cut)
             v.lost.push_back(nonempty(i, "item") + (cut ? " (cut off by the frame)" : "") + (text(i, "note").empty() ? "" : ": " + text(i, "note")));
     }
     // Offcut decides from the answers, not a pass the model might give
     // while naming a lost item.
     v.pass = v.same_scene && v.lost.empty();
+    v.missing += v.same_scene ? 0 : 20;
     v.fix = text(root, "fix");
     if (!v.same_scene)
         v.fix = "Not the same scene: " + text(root, "scene_note") + (v.fix.empty() ? "" : " " + v.fix);

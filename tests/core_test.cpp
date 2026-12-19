@@ -2287,6 +2287,21 @@ int main(int argc, char** argv)
                                 hair += at(made, x, 80) == body;
                             require(bow >= 12 && bow <= 15 && hair == 0, std::format("A bow came out {} wide, a hairline {}", bow, hair).c_str());
                             require(at(made, 118, 178) == body, "A shade of the figure went to another layer");
+                            // Two thin arms with a gap between: thicker, and still two.
+                            auto arms = thin;
+                            for (int y = 60; y < 120; ++y)
+                                for (int x = 60; x < 160; ++x)
+                                    paint_pixel(arms, x, y, (x >= 96 && x < 101) || (x >= 108 && x < 113) ? hull : air);
+                            const auto two = apply_approach(arms, tp, ta, 6);
+                            int runs = 0, wide_ = 0;
+                            for (int x = 70; x < 140; ++x)
+                                runs += at(two, x, 80) == body && at(two, x - 1, 80) != body, wide_ += at(two, x, 80) == body;
+                            require(runs == 2 && wide_ >= 16, std::format("Two arms came out as {}, {} pixels in all", runs, wide_).c_str());
+                            // Between tries: alike first, then how much of the picture is
+                            // left, then flaws; many flaws last.
+                            require(try_rank(0, 0) < try_rank(2, 0) && try_rank(2, 0) < try_rank(0, 2) && try_rank(1, 2) < try_rank(0, 5) &&
+                                        try_rank(0, 9) < try_rank(3, -1) && try_rank(0, -1) < try_rank(1, -1),
+                                    "The tries are ranked wrongly");
                             ta.placed.push_back({2, {}});
                             for (int y = 170; y < 186; ++y)
                                 for (int x = 110; x < 126; ++x)

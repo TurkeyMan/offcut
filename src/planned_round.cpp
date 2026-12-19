@@ -2,16 +2,11 @@
 #include <algorithm>
 #include <climits>
 #include <format>
-#include <tuple>
 #include "auto_loop.h"
 #include "transform.h"
 #include "versions.h"
 namespace offcut
 {
-namespace
-{
-constexpr int small_flaws = 2;  // few enough that a result is still worth the likeness check
-}
 refined refine_until_clean(const project& base, uint32_t item, std::shared_ptr<prepared_ai_upload> first, const std::string& direction,
                            const ai_account& drawer, const std::string& key, const std::filesystem::path& parent, const std::atomic_bool* cancel,
                            round_log& log, size_t step, const likeness_check& alike, bool base_counts, int tries)
@@ -43,12 +38,15 @@ refined refine_until_clean(const project& base, uint32_t item, std::shared_ptr<p
         const int issues = std::max(0, v.issues) + int(strays.size());
         std::string unlike;
         bool checked = false;
+        int missing = -1;
         // A small flaw is looked at too: the picture whole but for one thin
         // spot is worth more than a clean one that lost its subject.
         if (issues <= small_flaws && alike)
             try
             {
-                unlike = alike(scratch);
+                auto seen = alike(scratch);
+                unlike = std::move(seen.unlike);
+                missing = seen.missing;
                 checked = true;
             }
             catch (const ai_cancelled&)
@@ -60,9 +58,7 @@ refined refine_until_clean(const project& base, uint32_t item, std::shared_ptr<p
                 log.note(step, std::string("likeness not checked: ") + e.what());
             }
         const bool is_alike = unlike.empty();
-        const auto rank = [](int problems, bool same, bool looked)
-        { return std::tuple(problems == 0 && same ? 0 : problems <= small_flaws && same && looked ? 1 : problems == 0 ? 2 : 3, problems, !same); };
-        if (rank(issues, is_alike, checked) < rank(best.issues, best.alike, best.checked))
+        if (!best.upload || try_rank(issues, missing) < try_rank(best.issues, best.missing))
         {
             best.result = r;
             best.result.image = v.image;
@@ -71,6 +67,7 @@ refined refine_until_clean(const project& base, uint32_t item, std::shared_ptr<p
             best.alike = is_alike;
             best.checked = checked;
             best.unlike = unlike;
+            best.missing = missing;
         }
         log.note(step, issues       ? std::format("{}: {} {} left{}", label, issues, issues == 1 ? "problem" : "problems", !checked ? "" : is_alike ? ", alike" : ", and not the picture: " + unlike)
                        : !is_alike ? std::format("{}: clean, but not the picture: {}", label, unlike)
@@ -193,11 +190,11 @@ planned_refinements plan_refinements(const project& r, uint32_t item, uint32_t v
                 li.images = {in.images.front(), upload_image("built.png", built_picture(s, item))};
                 const auto verdict = director_likeness(planner, li, *plan, a, utf8(parent), cancel.get());
                 if (verdict.pass)
-                    return std::string();
+                    return likeness{};
                 std::string lost;
                 for (const auto& x : verdict.lost)
                     lost += (lost.empty() ? "" : "; ") + x;
-                return (lost.empty() ? std::string() : "Lost: " + lost + ". ") + verdict.fix;
+                return likeness{(lost.empty() ? std::string() : "Lost: " + lost + ". ") + verdict.fix, verdict.missing};
             });
     }
     return out;

@@ -191,6 +191,11 @@ std::vector<std::array<uint8_t, 3>> sheet_colours(const project&, uint32_t item)
 // that cuts another shape in two. Painted onto the item's current version
 // itself, or (`as_version`) as a new one. Returns how many.
 int join_loose(project&, uint32_t item, double longest_mm, const std::vector<std::vector<uint32_t>>* only = nullptr, bool as_version = false);
+// How good a try is, lowest best. Few enough small flaws still earn it the
+// likeness check, and among those looked at, what the picture kept counts most:
+// `missing` is likeness_verdict's, -1 when it wasn't checked.
+constexpr int small_flaws = 2;
+std::array<int, 3> try_rank(int issues, int missing);
 constexpr double longest_tab_mm = 12;  // the longest the planner is offered
 constexpr double plain_tab_mm = 4;     // short enough for Offcut to add unasked
 // Asks what the approaches' loose pieces should be (director_loose).

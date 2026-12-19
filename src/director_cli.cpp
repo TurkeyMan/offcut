@@ -114,13 +114,15 @@ struct picked_drawing
     project p;
     uint32_t item = 0, version = 0;
 };
-picked_drawing pick_drawing(const std::filesystem::path& file, int layers, const std::string& about)
+picked_drawing pick_drawing(const std::filesystem::path& file, int layers, const std::string& about, double width_mm = 0)
 {
     const auto image = read_image(file, 2048).image;
     picked_drawing out;
     auto& p = out.p;
     p.name = "Plan round";
     p.options = new_project_options(image);
+    if (width_mm > 0)
+        p.options.height_mm *= width_mm / p.options.width_mm, p.options.width_mm = width_mm;
     p.options.layers = std::clamp(layers, 2, 12);
     auto u = prepare_describe(p, about.empty() ? std::string("the picture") : about);
     const auto [w, h] = drawing_size(image, p.options.width_mm, p.options.height_mm);
@@ -133,7 +135,7 @@ picked_drawing pick_drawing(const std::filesystem::path& file, int layers, const
     return out;
 }
 // offcut --check-plan <drawing> <plan.json> <out-dir> [layers] [loose.json …]
-// [N=reply.png …]: a saved composition plan applied and built, with its loose
+// [N=reply.png …] [mm=width]: a saved composition plan applied and built, with its loose
 // pieces listed, then solved with the saved answers, in order. Each reply is
 // taken in as a redraw of approach N, as the round does. Nothing is sent.
 int check_plan_command(int argc, char** argv)
@@ -141,10 +143,13 @@ int check_plan_command(int argc, char** argv)
     if (argc < 5)
         throw std::runtime_error("Usage: offcut --check-plan <drawing> <plan.json> <out-dir> [layers] [loose.json ...] [N=reply.png ...]");
     std::vector<std::string> answers;
+    double width = 0;
     std::vector<std::pair<size_t, std::string>> replies;
     for (int i = 6; i < argc; ++i)
         if (const std::string a = argv[i]; a.size() > 2 && a[0] >= '1' && a[0] <= '4' && a[1] == '=')
             replies.emplace_back(size_t(a[0] - '1'), a.substr(2));
+        else if (a.starts_with("mm="))
+            width = std::atof(a.c_str() + 3);
         else
             answers.push_back(a);
     const auto text = [](const std::filesystem::path& file)
@@ -156,7 +161,8 @@ int check_plan_command(int argc, char** argv)
     };
     const auto out = from_utf8(argv[4]);
     std::filesystem::create_directories(out);
-    const auto [p, item, version] = pick_drawing(from_utf8(argv[2]), argc >= 6 ? std::atoi(argv[5]) : 5, {});
+    const auto [p, item, version] = pick_drawing(from_utf8(argv[2]), argc >= 6 ? std::atoi(argv[5]) : 5, {}, width);
+    std::cout << std::format("{:.0f} x {:.0f} mm, Min. width {:.1f} mm\n", p.options.width_mm, p.options.height_mm, p.options.bridge_mm);
     const auto& drawing = find_version(p.layers[size_t(p.find_layer(item))], version)->image;
     const auto colours = drawing_colours(drawing);
     std::cout << "colours " << drawing_colours_json(colours) << std::endl;

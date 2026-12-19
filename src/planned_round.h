@@ -59,17 +59,24 @@ struct round_log
 // tidies and checks, and what's still wrong goes back to the AI the same
 // way, with the problems circled; at most `tries` drawings. All on a copy
 // of the project, so nothing is built until the user picks.
-// Whether a clean result is still the picture the user picked: empty when it
-// is, else what has to change (the likeness check).
-using likeness_check = std::function<std::string(const project&)>;
+// Whether a result is still the picture the user picked (the likeness check):
+// `unlike` is empty when it is, else what has to change, and `missing` how much
+// of it is lost (likeness_verdict).
+struct likeness
+{
+    std::string unlike;
+    int missing = 0;
+};
+using likeness_check = std::function<likeness(const project&)>;
 struct refined
 {
     ai_result result;  // the finished drawing (tidied), as a version's pixels
     std::shared_ptr<prepared_ai_upload> upload;
     int issues = 0;
     bool alike = true;   // not failed by the likeness check
-    bool checked = false;  // the likeness check was made: only clean results are
+    bool checked = false;  // the likeness check was made: only results with few flaws are
     std::string unlike;  // when not: what was lost
+    int missing = -1;    // how much was lost; -1: not checked
 };
 // With `base_counts`, the base's current version (a plan applied by Offcut)
 // is judged first, and kept as it is if it's clean and alike: nothing drawn.

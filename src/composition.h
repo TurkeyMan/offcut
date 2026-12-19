@@ -109,6 +109,7 @@ struct approach_revision
 struct likeness_verdict
 {
     bool same_scene = false, pass = false;
+    int missing = 0;                // how much: 2 for an item not identifiable, 1 for one only cut off
     std::vector<std::string> lost;  // key items not identifiable, with why
     std::string fix;                // for the illustrator, when it fails
     std::string json;

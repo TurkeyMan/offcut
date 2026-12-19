@@ -1082,6 +1082,17 @@ pick_review review_pick(project& p, uint32_t item, const auto_roles::director_ca
     }
     return out;
 }
+std::array<int, 3> try_rank(int issues, int missing)
+{
+    if (missing == 0 && issues <= small_flaws)
+        return {issues ? 1 : 0, issues, 0};
+    if (issues > small_flaws)
+        return {4, issues, 0};
+    // Not looked at (the check failed, or there is none): clean is still good.
+    if (missing < 0)
+        return {issues ? 3 : 0, issues, 1};
+    return {2, missing + issues, issues};
+}
 int tidy_locally(project& p, uint32_t item, int passes, std::string* said, double loose_limit)
 {
     int added = 0;

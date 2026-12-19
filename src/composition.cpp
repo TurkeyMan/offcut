@@ -359,7 +359,7 @@ std::vector<uint8_t> in_squares(const std::vector<uint8_t>& layer, int w, int h,
 // seam. Only what was drawn: at least a fifth of that wide, and an arm of a
 // shape of its layer or a line of some length. Thinner is the blend between
 // two colours, shorter a corner or a speck.
-void thicken_details(std::vector<uint8_t>& layer, int w, int h, int thick)
+void thicken_details(std::vector<uint8_t>& layer, int w, int h, int thick, int finest)
 {
     const int drawn = std::max(3, int(std::lround(thick * .2)));
     if (thick <= drawn || w < thick || h < thick)
@@ -441,6 +441,67 @@ void thicken_details(std::vector<uint8_t>& layer, int w, int h, int thick)
             if (middle)
                 middles[layer[p]].push_back(p);
         }
+    }
+    // The middle of a narrow gap stays open: two cheering sailors stay two, not
+    // one block. Card has a least width to hold; an opening can be finer. Only
+    // where both sides are one piece: round a skull's eyes there is nothing to
+    // keep apart, and a loose piece is held by what it joins.
+    std::vector<uint32_t> piece(n);
+    for (size_t start = 0, next = 0; start < n; ++start)
+    {
+        if (piece[start])
+            continue;
+        std::vector<uint32_t> part{uint32_t(start)};
+        piece[start] = uint32_t(++next);
+        for (size_t i = 0; i < part.size(); ++i)
+        {
+            const size_t p = part[i];
+            const int x = int(p % size_t(w)), y = int(p / size_t(w));
+            for (const auto [there, q] : {std::pair{x > 0, p - 1}, {x + 1 < w, p + 1}, {y > 0, p - size_t(w)}, {y + 1 < h, p + size_t(w)}})
+                if (there && !piece[q] && layer[q] == layer[start])
+                    piece[q] = uint32_t(next), part.push_back(uint32_t(q));
+        }
+    }
+    // As fine as drop_slivers keeps; pushing the card aside for more breaks
+    // thin details off what they join.
+    const int open = std::max(3, finest);
+    for (size_t p = 0; p < n; ++p)
+    {
+        if (!real[p] || !layer[p] || depth[p] * 4 > thick * 3)
+            continue;
+        const int x = int(p % size_t(w)), y = int(p / size_t(w));
+        bool middle = true;
+        for (int dy = -1; dy <= 1 && middle; ++dy)
+            for (int dx = -1; dx <= 1 && middle; ++dx)
+                if (x + dx >= 0 && y + dy >= 0 && x + dx < w && y + dy < h)
+                    if (const size_t q = size_t(y + dy) * w + x + dx; layer[q] == layer[p] && depth[q] > depth[p])
+                        middle = false;
+        if (!middle)
+            continue;
+        // The piece of nearer card that way, 0 for none.
+        const auto nearer = [&](int dx, int dy) -> uint32_t
+        {
+            for (int i = 1; i <= thick; ++i)
+            {
+                const int qx = x + dx * i, qy = y + dy * i;
+                if (qx < 0 || qy < 0 || qx >= w || qy >= h)
+                    return 0;
+                if (const size_t q = size_t(qy) * w + qx; layer[q] != layer[p])
+                    return layer[q] < layer[p] ? piece[q] : 0;
+            }
+            return 0;
+        };
+        const auto between = [&](int dx, int dy)
+        {
+            const auto one = nearer(dx, dy);
+            return one && one == nearer(-dx, -dy);
+        };
+        if (!between(1, 0) && !between(0, 1) && !between(1, 1) && !between(1, -1))
+            continue;
+        for (int qy = std::max(0, y - open / 2); qy < std::min(h, y - open / 2 + open); ++qy)
+            for (int qx = std::max(0, x - open / 2); qx < std::min(w, x - open / 2 + open); ++qx)
+                if (const size_t q = size_t(qy) * w + qx; layer[q] == layer[p])
+                    keeps[q] = 1;
     }
     // The nearest layer last: where two meet, it is what's seen.
     for (size_t l = middles.size(); l-- > 0;)
@@ -587,7 +648,7 @@ int hold_to_plan(raster& redraw, const raster& planned, const std::vector<rgb>& 
         ++put_back;
     }
     if (finest > 1)
-        thicken_details(card, w, h, cuttable(finest, w, h));
+        thicken_details(card, w, h, cuttable(finest, w, h), finest);
     drop_slivers(card, w, h, finest);
     redraw = painted(redraw, card, cards);
     return put_back;
@@ -714,7 +775,7 @@ raster apply_approach(const raster& drawing, const composition_plan& plan, const
             if (p < layer.size() && piece.layer < int(a.cards.size()))
                 layer[p] = uint8_t(piece.layer);
     if (finest > 1)
-        thicken_details(layer, drawing.width, drawing.height, cuttable(finest, drawing.width, drawing.height));
+        thicken_details(layer, drawing.width, drawing.height, cuttable(finest, drawing.width, drawing.height), finest);
     drop_slivers(layer, drawing.width, drawing.height, finest);
     return painted(drawing, layer, a.cards);
 }
