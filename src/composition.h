@@ -112,8 +112,18 @@ struct likeness_verdict
     std::string json;
 };
 // The approach's colour map applied to the drawing: each colour in its
-// layer's card colour, at the drawing's resolution.
-raster apply_approach(const raster& drawing, const composition_plan&, const composition_approach&);
+// layer's card colour, at the drawing's resolution. Two close shades put on
+// different layers leave specks and hairlines where the drawing mixed them:
+// what is narrower than `finest` pixels goes to its neighbours.
+raster apply_approach(const raster& drawing, const composition_plan&, const composition_approach&, int finest = 0);
+// A redraw in the cards' colours, held to the plan. Each flat colour it uses
+// goes to its nearest card as a whole: pixel by pixel, a shade halfway between
+// two cards breaks into specks of both. An area in a colour that is none of the
+// `cards` (a hill drawn in the original's light green) is put back to the card
+// the plan has there, not snapped to whichever card is nearest. Where the plan
+// has no one answer the area is left, and its colour listed in `strays`.
+// `planned` is the approach's picture, in the cards. Returns the areas put back.
+int hold_to_plan(raster& redraw, const raster& planned, const std::vector<rgb>& cards, std::vector<std::string>& strays, int finest = 0);
 // The illustrator's instructions for an approach: its layers, holes,
 // supports and changes, and what must survive.
 std::string approach_instructions(const composition_plan&, const composition_approach&);

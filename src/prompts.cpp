@@ -335,6 +335,7 @@ std::map<std::string, std::string> prompt_values(const transform_options& o, con
     v["instructions"] = w.instructions;
     v["done"] = w.done;
     v["issues"] = w.issues;
+    v["original"] = w.original ? "The second image is the original picture: a subject reference only, not a style to copy." : "";
     v["placement"] = w.placement;
     v["references"] = w.references;
     v["description"] = w.description;

@@ -132,13 +132,21 @@ picked_drawing pick_drawing(const std::filesystem::path& file, int layers, const
     out.item = l.id, out.version = l.version;
     return out;
 }
-// offcut --check-plan <drawing> <plan.json> <out-dir> [layers] [loose.json]:
-// a saved composition plan applied and built, with its loose pieces listed,
-// then solved with a saved answer if given. Nothing is sent.
+// offcut --check-plan <drawing> <plan.json> <out-dir> [layers] [loose.json …]
+// [N=reply.png …]: a saved composition plan applied and built, with its loose
+// pieces listed, then solved with the saved answers, in order. Each reply is
+// taken in as a redraw of approach N, as the round does. Nothing is sent.
 int check_plan_command(int argc, char** argv)
 {
-    if (argc < 5 || argc > 7)
-        throw std::runtime_error("Usage: offcut --check-plan <drawing> <plan.json> <out-dir> [layers] [loose.json]");
+    if (argc < 5)
+        throw std::runtime_error("Usage: offcut --check-plan <drawing> <plan.json> <out-dir> [layers] [loose.json ...] [N=reply.png ...]");
+    std::vector<std::string> answers;
+    std::vector<std::pair<size_t, std::string>> replies;
+    for (int i = 6; i < argc; ++i)
+        if (const std::string a = argv[i]; a.size() > 2 && a[0] >= '1' && a[0] <= '4' && a[1] == '=')
+            replies.emplace_back(size_t(a[0] - '1'), a.substr(2));
+        else
+            answers.push_back(a);
     const auto text = [](const std::filesystem::path& file)
     {
         std::ifstream in(file, std::ios::binary);
@@ -164,9 +172,9 @@ int check_plan_command(int argc, char** argv)
             if (!loose[i].empty())
                 listed += std::format("ask {}, approach {}: {}\n  {}\n", asked, i + 1, loose_json(loose[i]), approach_json(now, now.approaches[i]));
         }
-        if (argc < 7 || asked > 1)
+        if (size_t(asked) > answers.size())
             throw std::runtime_error("no saved answer");
-        return validate_loose(text(from_utf8(argv[6])), now, colours, loose, p.options.layers);
+        return validate_loose(text(from_utf8(answers[size_t(asked) - 1])), now, colours, loose, p.options.layers);
     };
     const auto bases = solve_loose(p, item, version, plan, ask, nullptr, &said);
     for (size_t n = 0; n < bases.size(); ++n)
@@ -176,6 +184,27 @@ int check_plan_command(int argc, char** argv)
         const auto* v = find_version(l, l.version);
         write_png(v->image, out / std::format("approach-{}-base.png", n + 1));
         listed += std::format("{}. {}: {} problems. {}\n", n + 1, plan.approaches[n].title, v->issues, v->findings);
+    }
+    for (size_t k = 0; k < replies.size(); ++k)
+    {
+        const auto& [n, file] = replies[k];
+        project s = *bases.at(n);
+        const auto& l = s.layers[size_t(s.find_layer(item))];
+        const auto& card = plan.approaches[n].cards;
+        auto u = prepare_refinement(s, item, l.version, ai_task::refine, "Redraw it.");
+        u.options.layers = int(card.size());
+        u.words.palette = card;
+        leave_out_original(u);
+        ai_result r;
+        const auto reply = read_image(from_utf8(file), 2048).image;
+        const auto bands = bands_for(u.width, u.height, reply.width, reply.height);
+        r.image = bands.needed() ? trim_bands(reply, bands) : reply;
+        const auto taken = take_redraw(s, item, u, r, bases[n].get());
+        const auto& now = s.layers[size_t(s.find_layer(item))];
+        const auto* v = find_version(now, now.version);
+        write_png(built_picture_or_render(s, item), out / std::format("reply-{:02}-approach-{}-built.png", k + 1, n + 1));
+        listed += std::format("reply {} of approach {}: {} areas put back to the plan's card, {} loose pieces put back, {} colours outside the plan left, {} problems. {}\n",
+                              k + 1, n + 1, taken.recoloured, taken.rejoined, taken.strays.size(), v->issues, v->findings);
     }
     write(out / "check.txt", listed + said + "\n");
     std::cout << listed << said << "\n";

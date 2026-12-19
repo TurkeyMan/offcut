@@ -2194,6 +2194,56 @@ int main(int argc, char** argv)
                         const auto rest = loose_pieces(alone[0]->cuts);
                         require(rest.size() == 1 && rest[0].left > .5 && rest[0].layer == 1 && said.contains("Offcut joined 1"),
                                 std::format("Offcut's own joins went wrong: {} left, {}", rest.size(), said).c_str());
+                        // A redraw held to the plan. The ear's joint is lost, and a hill
+                        // in the front card comes back in a green that is no card: it
+                        // gets the plan's card, not the nearest, and the ear its joint.
+                        {
+                            const auto& bl = solved[0]->layers[size_t(solved[0]->find_layer(sl.id))];
+                            auto ru = prepare_refinement(*solved[0], sl.id, bl.version, ai_task::refine, "Redraw it.");
+                            const auto sent = ru.images.size();
+                            const bool named = ru.prompt.contains("original picture");
+                            leave_out_original(ru);
+                            require(sent == 2 && named && ru.images.size() == 1 && !ru.prompt.contains("original picture"), "The original was still sent with a planned redraw");
+                            ru.words.palette = sa.cards;
+                            assemble(ru);
+                            ai_result back_;
+                            back_.image = find_version(bl, bl.version)->image;
+                            auto& ri = back_.image;
+                            for (int y = 0; y < ri.height; ++y)
+                                for (int x = 0; x < ri.width; ++x)
+                                {
+                                    const double fx = (x + .5) / ri.width * lw, fy = (y + .5) / ri.height * lh;
+                                    if (fx >= 67 && fx < 70 && fy >= 70 && fy < 190)
+                                        paint_pixel(ri, x, y, back);
+                                    if (fx >= 140 && fx < 180 && fy >= 100 && fy < 150)
+                                        paint_pixel(ri, x, y, {0xff, 0x20, 0x20});  // the wall, in red
+                                }
+                            project taken = *solved[0];
+                            const auto did = take_redraw(taken, sl.id, ru, back_, solved[0].get());
+                            const auto shown = built_picture(taken, sl.id);
+                            const size_t i = (size_t(125. / lh * shown.height) * shown.width + size_t(160. / lw * shown.width)) * 4;
+                            require(did.recoloured == 1 && did.strays.empty() && rgb{shown.rgba[i], shown.rgba[i + 1], shown.rgba[i + 2]} == back && loose_pieces(taken.cuts).empty(),
+                                    std::format("A redraw wasn't held to the plan: {} put back, {} rejoined, {} loose", did.recoloured, did.rejoined, loose_pieces(taken.cuts).size()).c_str());
+                        }
+                        {
+                            // Specks and hairlines between close shades go; shapes stay.
+                            raster noisy{120, 80, std::vector<uint8_t>(size_t(120) * 80 * 4, 255)};
+                            for (int y = 0; y < 80; ++y)
+                                for (int x = 0; x < 120; ++x)
+                                    paint_pixel(noisy, x, y, (x / 3 + y / 3) % 9 == 0 && x < 60 ? back : x >= 80 && x < 100 && y >= 30 && y < 50 ? back : body);
+                            composition_plan np;
+                            np.colours = {body, back};
+                            composition_approach na;
+                            na.cards = {body, back};
+                            na.layer_of = {0, 1};
+                            const auto clean = apply_approach(noisy, np, na, 8);
+                            size_t left_ = 0, right_ = 0;
+                            for (int y = 0; y < 80; ++y)
+                                for (int x = 0; x < 120; ++x)
+                                    if (clean.rgba[(size_t(y) * 120 + x) * 4] == back[0])
+                                        ++(x < 70 ? left_ : right_);
+                            require(left_ == 0 && right_ == 400, std::format("Specks weren't cleaned: {} left, the square {} of 400", left_, right_).c_str());
+                        }
                         // A tab that would cut a stem in two is known to.
                         std::vector<cut_layer> stack(3, {"", 100, 100, std::vector<uint8_t>(10000)});
                         for (int y = 0; y < 100; ++y)

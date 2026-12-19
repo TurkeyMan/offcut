@@ -110,4 +110,8 @@ std::filesystem::path run_ai_roundtrip(project&, const prepared_ai_upload&, cons
 // Rebuilds the sheets for the items' current versions and returns the
 // findings (the pipeline following a version change).
 validation rebuild_sheets(project&);
+// Takes the original picture out of a refinement. A composition plan has
+// changed the drawing's colours and layers on purpose, and an illustrator
+// shown the original puts them back.
+void leave_out_original(prepared_ai_upload&);
 }  // namespace offcut

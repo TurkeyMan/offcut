@@ -66,6 +66,14 @@ std::vector<uint8_t> front_layers(const std::vector<cut_layer>& cuts)
             }
     return front;
 }
+std::vector<uint8_t> held_card(const std::vector<uint8_t>& front, int w, int h, int layer)
+{
+    std::vector<uint32_t> start;
+    for (const auto p : edge_pixels(w, h))
+        if (front[p] <= layer)
+            start.push_back(p);
+    return reached(start, w, h, [&](uint32_t q) { return front[q] <= layer; });
+}
 std::vector<uint32_t> tab_pixels(const loose_piece& piece, const std::vector<uint8_t>& front, int w, int h, double width)
 {
     std::vector<uint32_t> out;

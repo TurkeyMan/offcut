@@ -303,8 +303,15 @@ namespace
 {
 void assemble_words(prepared_ai_upload&);
 }
+void leave_out_original(prepared_ai_upload& u)
+{
+    if (u.images.size() > 1)
+        u.images.erase(std::remove_if(u.images.begin() + 1, u.images.end(), [](const ai_image& i) { return i.filename == "original.png"; }), u.images.end());
+    assemble(u);
+}
 void assemble(prepared_ai_upload& u)
 {
+    u.words.original = u.images.size() > 1 && u.images[1].filename == "original.png";
     const auto bands = request_bands(u);
     if (bands.needed())
         u.words.width = bands.w, u.words.height = bands.h;  // the picture's part of the canvas

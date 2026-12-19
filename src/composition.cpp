@@ -311,7 +311,167 @@ raster recolour(const raster& drawing, const std::vector<rgb>& from, const std::
 }  // namespace offcut
 namespace offcut
 {
-raster apply_approach(const raster& drawing, const composition_plan& plan, const composition_approach& a)
+namespace
+{
+// Pixels in no `finest` × `finest` square of their own layer, and areas too
+// small to be one, given to the nearest layer that has one.
+void drop_slivers(std::vector<uint8_t>& layer, int w, int h, int finest)
+{
+    if (finest < 2 || w < finest || h < finest)
+        return;
+    const size_t n = layer.size();
+    // The largest one-layer square ending at each pixel; those big enough
+    // keep all their pixels.
+    std::vector<int> side(n), cover((size_t(w) + 1) * (size_t(h) + 1));
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x)
+        {
+            const size_t p = size_t(y) * w + x;
+            const auto l = layer[p];
+            side[p] = x && y && layer[p - 1] == l && layer[p - w] == l && layer[p - w - 1] == l ? std::min({side[p - 1], side[p - w], side[p - w - 1]}) + 1 : 1;
+            if (side[p] < finest)
+                continue;
+            const auto at = [&](int cx, int cy) -> int& { return cover[size_t(cy) * (size_t(w) + 1) + size_t(cx)]; };
+            const int x0 = x + 1 - finest, y0 = y + 1 - finest;
+            ++at(x0, y0), --at(x + 1, y0), --at(x0, y + 1), ++at(x + 1, y + 1);
+        }
+    std::vector<uint32_t> queue;
+    std::vector<uint8_t> kept(n);
+    std::vector<int> above(size_t(w) + 1);
+    for (int y = 0; y < h; ++y)
+    {
+        int run = 0;
+        for (int x = 0; x < w; ++x)
+        {
+            run += cover[size_t(y) * (size_t(w) + 1) + size_t(x)];
+            above[size_t(x)] += run;
+            if (above[size_t(x)] > 0)
+                kept[size_t(y) * w + x] = 1;
+        }
+    }
+    // An area of one square and little more is still a speck.
+    std::vector<uint8_t> seen(n);
+    for (size_t p = 0; p < n; ++p)
+        seen[p] = !kept[p];
+    for (size_t p = 0; p < n; ++p)
+    {
+        if (seen[p])
+            continue;
+        std::vector<uint32_t> area{uint32_t(p)};
+        seen[p] = 1;
+        for (size_t i = 0; i < area.size(); ++i)
+        {
+            const size_t q = area[i];
+            const int x = int(q % size_t(w)), y = int(q / size_t(w));
+            const auto visit = [&](size_t r)
+            {
+                if (!seen[r] && layer[r] == layer[p])
+                    seen[r] = 1, area.push_back(uint32_t(r));
+            };
+            if (x > 0)
+                visit(q - 1);
+            if (x + 1 < w)
+                visit(q + 1);
+            if (y > 0)
+                visit(q - size_t(w));
+            if (y + 1 < h)
+                visit(q + size_t(w));
+        }
+        if (area.size() < size_t(finest) * finest * 3)
+            for (const auto q : area)
+                kept[q] = 0;
+    }
+    for (size_t p = 0; p < n; ++p)
+        if (kept[p])
+            queue.push_back(uint32_t(p));
+    if (queue.empty())
+        return;
+    for (size_t i = 0; i < queue.size(); ++i)
+    {
+        const size_t q = queue[i];
+        const int x = int(q % size_t(w)), y = int(q / size_t(w));
+        const auto give = [&](size_t r)
+        {
+            if (!kept[r])
+                kept[r] = 1, layer[r] = layer[q], queue.push_back(uint32_t(r));
+        };
+        if (x > 0)
+            give(q - 1);
+        if (x + 1 < w)
+            give(q + 1);
+        if (y > 0)
+            give(q - size_t(w));
+        if (y + 1 < h)
+            give(q + size_t(w));
+    }
+}
+double apart(const rgb& a, const rgb& b)
+{
+    return std::sqrt(double((a[0] - b[0]) * (a[0] - b[0]) + (a[1] - b[1]) * (a[1] - b[1]) + (a[2] - b[2]) * (a[2] - b[2])));
+}
+size_t nearest_card(const std::vector<rgb>& cards, const rgb& c)
+{
+    return size_t(std::ranges::min_element(cards, {}, [&](const rgb& k) { return apart(k, c); }) - cards.begin());
+}
+}  // namespace
+int hold_to_plan(raster& redraw, const raster& planned, const std::vector<rgb>& cards, std::vector<std::string>& strays, int finest)
+{
+    if (!redraw.valid() || !planned.valid() || cards.empty())
+        return 0;
+    const auto found = drawing_colours(redraw);
+    std::vector<rgb> colours;
+    std::vector<uint8_t> foreign, to;
+    for (const auto& c : found)
+    {
+        colours.push_back(c.colour);
+        to.push_back(uint8_t(nearest_card(cards, c.colour)));
+        foreign.push_back(apart(cards[nearest_card(cards, c.colour)], c.colour) > 58);  // shading, or a shade between two cards, is nearer
+    }
+    if (colours.empty())
+        return 0;
+    const int w = redraw.width, h = redraw.height;
+    const auto label = labelled(redraw, colours);
+    std::vector<uint8_t> seen(label.size()), card(label.size());
+    for (size_t p = 0; p < label.size(); ++p)
+        card[p] = to[label[p]];
+    int put_back = 0;
+    for (size_t p = 0; p < label.size(); ++p)
+    {
+        if (seen[p] || !foreign[label[p]])
+            continue;
+        const auto area = area_at(label, w, h, p, seen);
+        if (area.size() * 500 < label.size())
+            continue;
+        std::vector<size_t> votes(cards.size());
+        for (const auto q : area)
+        {
+            const size_t i = (size_t(q / size_t(w)) * planned.height / h * planned.width + size_t(q % size_t(w)) * planned.width / w) * 4;
+            ++votes[nearest_card(cards, {planned.rgba[i], planned.rgba[i + 1], planned.rgba[i + 2]})];
+        }
+        const auto best = size_t(std::ranges::max_element(votes) - votes.begin());
+        const auto& c = colours[label[p]];
+        if (votes[best] * 10 < area.size() * 6)
+        {
+            auto name = std::format("#{:02x}{:02x}{:02x}", c[0], c[1], c[2]);
+            if (std::ranges::find(strays, name) == strays.end())
+                strays.push_back(std::move(name));
+            continue;
+        }
+        if (best == to[label[p]])
+            continue;  // the right card, only shaded
+        // With the blended edge around it, which would snap to a third card.
+        for (const auto q : area)
+            for (int dy = -1; dy <= 1; ++dy)
+                for (int dx = -1; dx <= 1; ++dx)
+                    if (const int x = int(q % size_t(w)) + dx, y = int(q / size_t(w)) + dy; x >= 0 && y >= 0 && x < w && y < h)
+                        card[size_t(y) * w + x] = uint8_t(best);
+        ++put_back;
+    }
+    drop_slivers(card, w, h, finest);
+    redraw = painted(redraw, card, cards);
+    return put_back;
+}
+raster apply_approach(const raster& drawing, const composition_plan& plan, const composition_approach& a, int finest)
 {
     if (a.layer_of.size() != plan.colours.size())
         throw std::runtime_error("The approach doesn't map the drawing's colours.");
@@ -329,6 +489,7 @@ raster apply_approach(const raster& drawing, const composition_plan& plan, const
         for (const auto p : piece.pixels)
             if (p < layer.size() && piece.layer < int(a.cards.size()))
                 layer[p] = uint8_t(piece.layer);
+    drop_slivers(layer, drawing.width, drawing.height, finest);
     return painted(drawing, layer, a.cards);
 }
 namespace

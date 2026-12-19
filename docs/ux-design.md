@@ -622,10 +622,16 @@ After the user picks a composition in Describe, and a planning model is set, the
 - **Loose pieces** are solved in the plan, before anything is drawn (`solve_loose`, `director-loose.txt`).
   - A hole is not a loose piece: the deeper layer that shows through carries on behind. A piece is loose only when nothing holds its own sheet there, even hidden behind a nearer one.
   - Offcut builds each approach, measures its loose pieces over 0.1% of the picture, and asks the planner what each should be, in this order: a **hole** showing a deeper layer of the right colour; **moved** to a layer that holds it; or **joined** with a short tab of its own card. The planner can revise the approach's layers to make room.
-  - Offcut builds the revision and checks it again, asking at most twice. A revision is kept only if it leaves less loose.
+  - Offcut builds the revision and checks it again, asking at most three times. A revision is kept only if it leaves less loose.
   - What's left with a gap of 4 mm or less is joined by Offcut, here and after each redraw, unless the tab would cut another shape in two. The rest go to the illustrator. They are never moved back a layer unseen, where they would take that layer's colour.
   - `offcut --check-plan` does all this with a saved plan and a saved answer, and sends nothing.
 - **Bands.** A picture that isn't the shape the model draws in is sent with plain grey bands, which are taken off the reply. Cropping the reply instead cut off the sides, more on every redraw.
+- **Planned pictures are clean.** Close shades put on different layers leave specks and hairlines. Anything finer than half the Min. width goes to its neighbours before the picture is built or sent.
+- **Redraws follow the plan** (`take_redraw`).
+  - The illustrator isn't sent the original picture: shown it, the model puts back the colours and outlines the plan took out.
+  - Each flat colour of the redraw goes to its nearest card as a whole. Sorted pixel by pixel, a shade halfway between two cards broke into specks of both.
+  - An area in a colour that is none of the cards gets the card the plan has there, not the nearest one. If the plan has no one answer there, it counts as a problem and goes back to the illustrator.
+  - A loose piece the plan had solved is solved the same way again: put on the plan's layer, or joined where the plan joins it.
 - **Likeness** (`director-likeness.txt`). Each clean result is built and shown with the pick. It passes only if the scene is the same, and every key item is still identifiable and not cut off. A failure goes back to the illustrator with what to change.
 - **The round shows** only the results that are clean and alike. If none are, it shows the best of them.
 - **Without a planning model,** or if planning fails, the round uses Offcut's four fixed ways.

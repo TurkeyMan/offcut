@@ -197,11 +197,25 @@ constexpr double plain_tab_mm = 4;     // short enough for Offcut to add unasked
 using loose_planner = std::function<std::vector<approach_revision>(const composition_plan&, const std::vector<std::vector<planned_piece>>&,
                                                                    const std::vector<std::shared_ptr<const project>>& bases)>;
 // Each approach applied to the pick (planned_base), with its loose pieces
-// decided by `ask` before anything is drawn: asked at most twice, a revision
+// decided by `ask` before anything is drawn: asked at most three times, a revision
 // kept only if it leaves less loose. What's left with a short gap is joined.
 // Updates the plan's approaches; `said` gets what happened, in words.
 std::vector<std::shared_ptr<const project>> solve_loose(const project&, uint32_t item, uint32_t version, composition_plan&, const loose_planner& ask,
                                                         const std::atomic_bool* cancel = nullptr, std::string* said = nullptr);
+// Loose pieces of a redraw that the plan had solved, solved the same way
+// again: put on the layer the plan has there, or joined where the plan joins
+// them. `planned` is the project the redraw started from (solve_loose). As a
+// new version; returns how many.
+int follow_plan(project&, uint32_t item, const project& planned);
+// An illustrator's redraw taken into the project as Describe's refinements do:
+// held to the plan's colours, applied, tidied, its loose pieces solved as the
+// plan did (`planned` null: there is no plan), and short gaps joined.
+struct taken_redraw
+{
+    int recoloured = 0, rejoined = 0;
+    std::vector<std::string> strays;  // colours that are none of the cards, left for the illustrator
+};
+taken_redraw take_redraw(project&, uint32_t item, const prepared_ai_upload&, ai_result&, const project* planned);
 // What Auto does with the providers configured: the loop (a director and an
 // illustrator), plan and arrange (a director only), one drawing from a
 // template (an illustrator only, today's Reimagine), or the local pipeline.

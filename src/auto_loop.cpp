@@ -4,6 +4,7 @@
 #include <ctime>
 #include <format>
 #include <set>
+#include <span>
 #include "ai_json.h"
 #include "director_helpers.h"
 #include "export.h"
@@ -609,6 +610,19 @@ void recheck(project& p, uint32_t item, uint32_t version)
     t->measurements = measurements_json(checked, p.options);
     t->score = auto_round_score(t->measurements);
 }
+// Half the narrowest cut, in a drawing's pixels: finer is noise between
+// shades, not a detail.
+int finest_detail(const project& p, const raster& drawing)
+{
+    return int(std::lround(p.options.bridge_mm / 2 * drawing.width / p.options.width_mm));
+}
+// How wide a joint is, in working pixels. On the front sheet anything under
+// three times the Min. width is taken for an outline and dissolved
+// (dissolve_outlines), so a joint there is wider.
+double joint_width(const project& p, int layer)
+{
+    return p.options.bridge_mm * working_scale(p.options) * (layer ? 1.6 : 3.4);
+}
 // A local edit of the item's current version (`before` to `after`, on the
 // sheets' grid, in its palette) as a new version on top of it, painted onto
 // the drawing at its own resolution, rebuilt and checked.
@@ -656,7 +670,7 @@ project planned_base(const project& from, uint32_t item, uint32_t version, const
         throw std::runtime_error("The drawing to plan was removed.");
     item_version made;
     made.parent = version;
-    made.image = apply_approach(v->image, plan, approach);
+    made.image = apply_approach(v->image, plan, approach, finest_detail(p, v->image));
     made.task = "Plan: " + approach.title;
     made.palette = palette_text(approach.cards);
     made.style = v->style;
@@ -718,7 +732,7 @@ int join_loose(project& p, uint32_t item, double longest_mm, const std::vector<s
                     continue;
             }
             const auto& c = palette[size_t(piece.layer)];
-            for (const auto q : tab_pixels(piece, front, before.width, before.height, p.options.bridge_mm * scale * 1.6))
+            for (const auto q : tab_pixels(piece, front, before.width, before.height, joint_width(p, piece.layer)))
                 std::copy_n(c.begin(), 3, after.rgba.begin() + std::ptrdiff_t(q) * 4);
             ++now;
         }
@@ -737,6 +751,151 @@ int join_loose(project& p, uint32_t item, double longest_mm, const std::vector<s
         }
     }
     return joined;
+}
+int follow_plan(project& p, uint32_t item, const project& planned)
+{
+    if (planned.cuts.empty())
+        return 0;
+    const auto plan_front = front_layers(planned.cuts);
+    const auto plan_colours = sheet_colours(planned, item);
+    int solved = 0;
+    for (int pass = 0; pass < 6; ++pass)
+    {
+        rebuild_sheets(p);
+        const auto colours = sheet_colours(p, item);
+        const auto front = front_layers(p.cuts);
+        if (front.size() != plan_front.size())
+            return solved;
+        const auto before = snapped_picture(p.cuts, colours);
+        const int w = before.width, h = before.height;
+        const auto loose = loose_pieces(p.cuts);
+        double was = 0;
+        for (const auto& piece : loose)
+            was += piece.share;
+        bool helped = false;
+        for (const auto& piece : loose)
+        {
+            auto was_there = before, after = before;
+            // All of it counts as changed, what the sheets show in that colour
+            // already too: the drawing may have only a hairline there.
+            const auto paint = [&](uint32_t q, const std::array<uint8_t, 3>& c)
+            {
+                std::ranges::copy(c, after.rgba.begin() + std::ptrdiff_t(q) * 4);
+                if (std::ranges::equal(c, std::span(was_there.rgba).subspan(size_t(q) * 4, 3)))
+                    std::ranges::copy(colours[c == colours.front() ? 1 : 0], was_there.rgba.begin() + std::ptrdiff_t(q) * 4);
+            };
+            const auto own = colours.at(size_t(piece.layer));
+            std::vector<size_t> votes(plan_colours.size());
+            for (const auto q : piece.pixels)
+                ++votes[plan_front[q]];
+            auto there = size_t(std::ranges::max_element(votes) - votes.begin());
+            // A detail inside another layer's card, where the plan has a hole
+            // through that card: the hole, drawn a little off its place.
+            bool detail = false;
+            if (piece.around.size() == 1)
+            {
+                const auto& ground = colours.at(size_t(piece.around.front()));
+                size_t most = 0;
+                for (size_t k = 0; k < votes.size(); ++k)
+                    if (plan_colours[k] != own && plan_colours[k] != ground && votes[k] > most && votes[k] * 10 >= piece.pixels.size())
+                        most = votes[k], there = k, detail = true;
+            }
+            if (plan_colours[there] != own)
+            {
+                if (!detail && votes[there] * 10 < piece.pixels.size() * 6)
+                    continue;
+                for (const auto q : piece.pixels)
+                    paint(q, plan_colours[there]);
+            }
+            else
+            {
+                // The plan's own joint: the shortest way to held card over
+                // what is this layer's card in the plan.
+                const auto card = [&](uint32_t q) { return front[q] > piece.layer && plan_colours[plan_front[q]] == own; };
+                const auto held = held_card(front, w, h, piece.layer);
+                std::vector<int64_t> from(front.size(), -1);
+                std::vector<uint32_t> queue;
+                for (const auto q : piece.pixels)
+                    from[q] = q, queue.push_back(q);
+                int64_t end = -1;
+                for (size_t i = 0; i < queue.size() && end < 0; ++i)
+                {
+                    const uint32_t q = queue[i];
+                    const int x = int(q % uint32_t(w)), y = int(q / uint32_t(w));
+                    for (const auto [dx, dy] : {std::pair{-1, 0}, {1, 0}, {0, -1}, {0, 1}, {-1, -1}, {1, -1}, {-1, 1}, {1, 1}})
+                    {
+                        if (x + dx < 0 || y + dy < 0 || x + dx >= w || y + dy >= h)
+                            continue;
+                        const uint32_t r = uint32_t((y + dy) * w + x + dx);
+                        if (from[r] >= 0)
+                            continue;
+                        if (held[r])
+                        {
+                            from[r] = q, end = r;
+                            break;
+                        }
+                        if (card(r))
+                            from[r] = q, queue.push_back(r);
+                    }
+                }
+                if (end < 0)
+                {
+                    // Drawn off its place, so the plan's joint misses it: the
+                    // plan still means it to be held, so the shortest tab.
+                    if (piece.gap < 0 || piece.gap > longest_tab_mm * working_scale(p.options))
+                        continue;
+                    for (const auto q : tab_pixels(piece, front, w, h, joint_width(p, piece.layer)))
+                        paint(q, own);
+                }
+                const double half = joint_width(p, piece.layer) / 2;
+                for (int64_t q = end; q >= 0; q = from[size_t(q)])
+                {
+                    const int x = int(q % w), y = int(q / w), reach = int(half);
+                    for (int dy = -reach; dy <= reach; ++dy)
+                        for (int dx = -reach; dx <= reach; ++dx)
+                            if (x + dx >= 0 && y + dy >= 0 && x + dx < w && y + dy < h && std::hypot(dx, dy) <= half)
+                                if (const uint32_t r = uint32_t((y + dy) * w + x + dx); front[r] >= piece.layer)
+                                    paint(r, own);
+                    if (from[size_t(q)] == q)
+                        break;
+                }
+            }
+            auto tried = p;
+            const auto& l = item_of(p, item);
+            add_local_version(tried, item, item_version(*find_version(l, l.version)), was_there, after, "Offcut's tidy",
+                              "Offcut put a loose piece back as the plan has it, no AI.");
+            double now = 0;
+            for (const auto& left : loose_pieces(tried.cuts))
+                now += left.share;
+            if (now >= was)
+                continue;
+            p = std::move(tried);
+            ++solved;
+            helped = true;
+            break;
+        }
+        if (!helped)
+            break;
+    }
+    return solved;
+}
+taken_redraw take_redraw(project& p, uint32_t item, const prepared_ai_upload& u, ai_result& r, const project* planned)
+{
+    constexpr double small_loose = .001;  // of the picture: a crumb nobody misses
+    taken_redraw out;
+    if (planned)
+    {
+        const auto& l = item_of(*planned, item);
+        const auto* v = find_version(l, l.version);
+        out.recoloured = hold_to_plan(r.image, v->image, parse_palette(v->palette), out.strays, finest_detail(*planned, r.image));
+    }
+    apply_ai_result(p, u, r);
+    tidy_locally(p, item, 2, nullptr, small_loose);
+    if (planned)
+        out.rejoined = follow_plan(p, item, *planned);
+    if (join_loose(p, item, plain_tab_mm, nullptr, true) + out.rejoined)
+        tidy_locally(p, item, 2, nullptr, small_loose);  // crumbs the joints left
+    return out;
 }
 std::vector<std::shared_ptr<const project>> solve_loose(const project& from, uint32_t item, uint32_t version, composition_plan& plan,
                                                         const loose_planner& ask, const std::atomic_bool* cancel, std::string* said)
@@ -795,7 +954,7 @@ std::vector<std::shared_ptr<const project>> solve_loose(const project& from, uin
     for (size_t i = 0; i < count; ++i)
         bases[i] = build(plan.approaches[i]), left[i] = amount(look(i));
     std::string trouble;
-    for (int round = 0; round < 2 && ask && std::ranges::any_of(left, [](double x) { return x > 0; }); ++round)
+    for (int round = 0; round < 3 && ask && std::ranges::any_of(left, [](double x) { return x > 0; }); ++round)
     {
         if (cancel && cancel->load())
             throw ai_cancelled();

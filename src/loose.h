@@ -30,6 +30,9 @@ struct loose_piece
 std::vector<loose_piece> loose_pieces(const std::vector<cut_layer>&, double smallest = .001);
 // The front sheet with card at each pixel.
 std::vector<uint8_t> front_layers(const std::vector<cut_layer>&);
+// Where a layer's card is held, or runs hidden behind nearer card to what holds
+// it, with `front` the front sheet at each pixel.
+std::vector<uint8_t> held_card(const std::vector<uint8_t>& front, int w, int h, int layer);
 // The pixels of the piece's tab, `width` across: only where a deeper layer
 // shows, so nothing nearer is covered.
 std::vector<uint32_t> tab_pixels(const loose_piece&, const std::vector<uint8_t>& front, int w, int h, double width);

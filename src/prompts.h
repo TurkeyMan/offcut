@@ -61,6 +61,7 @@ struct prompt_words
     std::string instructions;  // Your instructions: this request only
     std::string done;          // what earlier rounds asked for (refine)
     std::string issues;        // validation findings (refine, fix)
+    bool original = false;     // the original picture is the second image (refine, fix)
     std::string placement, references, description, area, background;
     std::string look;  // Describe: this option's own mood, colours and composition
     std::vector<std::string> planes;  // depth planes near to far; empty: default_planes(sheets)

@@ -16,7 +16,8 @@ refined refine_until_clean(const project& base, uint32_t item, std::shared_ptr<p
     // redraw: moved back a layer unseen, a robot's ear took the garland's
     // colour and the drawing still passed as clean.
     scratch.options.connect = false;
-    constexpr double small_loose = .001;  // of the picture: a crumb nobody misses
+    const project* planned = base_counts ? &base : nullptr;
+    std::vector<std::string> strays;  // the last redraw's colours outside the plan
     auto u = first;
     refined best;
     best.issues = INT_MAX;
@@ -34,7 +35,7 @@ refined refine_until_clean(const project& base, uint32_t item, std::shared_ptr<p
     const auto judge = [&](const ai_result& r, const std::shared_ptr<prepared_ai_upload>& made_by, const std::string& label)
     {
         const auto& v = current();
-        const int issues = std::max(0, v.issues);
+        const int issues = std::max(0, v.issues) + int(strays.size());
         std::string unlike;
         bool checked = false;
         if (!issues && alike)
@@ -65,7 +66,13 @@ refined refine_until_clean(const project& base, uint32_t item, std::shared_ptr<p
         log.note(step, issues       ? std::format("{}: {} {} left", label, issues, issues == 1 ? "problem" : "problems")
                        : !is_alike ? std::format("{}: clean, but not the picture: {}", label, unlike)
                                    : std::format("{}: clean{}", label, checked ? " and alike" : ""));
-        feedback = issues      ? "Problems found (each circled in magenta in problems.png; the circles only point, never draw them): " + v.findings +
+        std::string foreign;
+        for (const auto& c : strays)
+            foreign += (foreign.empty() ? "" : ", ") + c;
+        if (!foreign.empty())
+            foreign = "Colours used that are none of the layers' (" + foreign + "): draw those areas in the colour of the layer they belong to. ";
+        feedback = !v.issues && issues ? foreign
+                   : issues    ? foreign + "Problems found (each circled in magenta in problems.png; the circles only point, never draw them): " + v.findings +
                                      " A loose piece that should be an opening is drawn in the colour of the layer behind that shows through it. Any other is "
                                      "joined to the border or to a shape of its own colour, or redrawn so it is held: don't drop it, and don't give it "
                                      "another thing's colour."
@@ -86,9 +93,7 @@ refined refine_until_clean(const project& base, uint32_t item, std::shared_ptr<p
         if (cancel && cancel->load())
             throw ai_cancelled();
         auto r = request_ai_image(*u, key, parent, cancel);
-        apply_ai_result(scratch, *u, r);
-        tidy_locally(scratch, item, 2, nullptr, small_loose);
-        join_loose(scratch, item, plain_tab_mm, nullptr, true);
+        strays = take_redraw(scratch, item, *u, r, planned).strays;
         if (judge(r, u, std::format("try {}", t + 1)) || t + 1 == tries)
             break;
         if (cancel && cancel->load())
@@ -107,6 +112,8 @@ refined refine_until_clean(const project& base, uint32_t item, std::shared_ptr<p
             const auto g = dimensions(scratch.options);
             attach_problems(next, mark_problems(v->image, validate_sheets(scratch.cuts, scratch.options, {}), g.w, g.h));
         }
+        if (planned)
+            leave_out_original(next);
         choose_ai_account(next, drawer);
         u = std::make_shared<prepared_ai_upload>(std::move(next));
     }
@@ -160,7 +167,7 @@ planned_refinements plan_refinements(const project& r, uint32_t item, uint32_t v
         u.options.layers = int(a.cards.size());
         u.words.palette = a.cards;
         u.words.planes = a.layers;  // what each layer carries, in this approach
-        assemble(u);
+        leave_out_original(u);
         if (bv->issues > 0)
         {
             const auto g = dimensions(b->options);
