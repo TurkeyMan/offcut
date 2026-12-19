@@ -43,6 +43,15 @@ std::vector<uint32_t> edge_pixels(int w, int h)
         out.push_back(uint32_t(y * w)), out.push_back(uint32_t(y * w + w - 1));
     return out;
 }
+// Where a layer's card is held, from the edges inwards, hidden card included.
+std::vector<uint8_t> reached_from_edges(const std::vector<uint32_t>& edges, const std::vector<uint8_t>& front, int w, int h, int layer)
+{
+    std::vector<uint32_t> start;
+    for (const auto p : edges)
+        if (front[p] <= layer)
+            start.push_back(p);
+    return reached(start, w, h, [&](uint32_t q) { return front[q] <= layer; });
+}
 std::vector<int> ranked(const std::vector<size_t>& counts)
 {
     std::vector<int> out(counts.size());
@@ -68,11 +77,7 @@ std::vector<uint8_t> front_layers(const std::vector<cut_layer>& cuts)
 }
 std::vector<uint8_t> held_card(const std::vector<uint8_t>& front, int w, int h, int layer)
 {
-    std::vector<uint32_t> start;
-    for (const auto p : edge_pixels(w, h))
-        if (front[p] <= layer)
-            start.push_back(p);
-    return reached(start, w, h, [&](uint32_t q) { return front[q] <= layer; });
+    return reached_from_edges(edge_pixels(w, h), front, w, h, layer);
 }
 std::vector<uint32_t> tab_pixels(const loose_piece& piece, const std::vector<uint8_t>& front, int w, int h, double width)
 {
@@ -94,6 +99,11 @@ std::vector<uint32_t> tab_pixels(const loose_piece& piece, const std::vector<uin
                 out.push_back(p);
         }
     return out;
+}
+double smallest_shape(const transform_options& o)
+{
+    const double side = 2 * o.bridge_mm;
+    return side * side / (o.width_mm * o.height_mm);
 }
 std::vector<loose_piece> loose_pieces(const std::vector<cut_layer>& cuts, double smallest)
 {
@@ -216,6 +226,21 @@ std::vector<loose_piece> loose_pieces(const std::vector<cut_layer>& cuts, double
                 if (std::ranges::any_of(edges, [&](uint32_t p) { return joined[p] != 0; }))
                     piece.held_on.push_back(k);
             }
+            // On a deeper layer it no longer hides the card of those between.
+            for (const int k : piece.held_on)
+                for (int m = d + 1; m < k; ++m)
+                {
+                    const auto before = reached_from_edges(edges, front, w, h, m);
+                    auto moved = front;
+                    for (const auto p : piece.pixels)
+                        moved[p] = uint8_t(k);
+                    const auto after = reached_from_edges(edges, moved, w, h, m);
+                    size_t lost = 0;
+                    for (size_t p = 0; p < n; ++p)
+                        lost += moved[p] == m && before[p] && !after[p];
+                    if (const double share = double(lost) / double(n); lost && share >= smallest)
+                        piece.cuts_loose.push_back({k, m, share});
+                }
             out.push_back(std::move(piece));
         }
     }

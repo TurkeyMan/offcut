@@ -538,6 +538,13 @@ std::string approach_json(const composition_plan& plan, const composition_approa
     }
     return out + "],\"holes\":" + text_list(a.holes) + ",\"supports\":" + text_list(a.supports) + ",\"changes\":" + json_text(a.changes) + "}";
 }
+static std::string strands_list(const std::vector<loose_piece::strands>& all)
+{
+    std::string out = "[";
+    for (const auto& s : all)
+        out += std::format("{}{{\"if_on\":{},\"layer\":{},\"share_percent\":{:.1f}}}", out.size() > 1 ? "," : "", s.on + 1, s.layer + 1, s.share * 100);
+    return out + "]";
+}
 std::string loose_json(const std::vector<planned_piece>& pieces)
 {
     std::string out = "[";
@@ -545,9 +552,9 @@ std::string loose_json(const std::vector<planned_piece>& pieces)
     {
         const auto& l = p.piece;
         out += std::format("{}{{\"id\":\"{}\",\"layer\":{},\"share_percent\":{:.1f},\"extent\":[{:.2f},{:.2f},{:.2f},{:.2f}],\"seen_against\":{},"
-                           "\"held_on\":{},\"tab\":{},\"now\":\"{}\"}}",
+                           "\"held_on\":{},\"cuts_loose\":{},\"tab\":{},\"now\":\"{}\"}}",
                            out.size() > 1 ? "," : "", p.id, l.layer + 1, l.share * 100, l.left, l.top, l.right, l.bottom, layer_list(l.around),
-                           layer_list(l.held_on),
+                           layer_list(l.held_on), strands_list(l.cuts_loose),
                            p.tab_mm < 0 ? std::string("null") : std::format("{{\"mm\":{:.1f},\"covers\":{},\"cuts_in_two\":{}}}", p.tab_mm, layer_list(l.covers), layer_list(l.cuts_through)),
                            p.still_loose ? "loose" : "solved by your last revision; decide it again with this one");
     }

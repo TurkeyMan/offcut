@@ -714,7 +714,7 @@ int join_loose(project& p, uint32_t item, double longest_mm, const std::vector<s
         const auto before = snapped_picture(p.cuts, palette);
         auto after = before;
         int now = 0;
-        for (const auto& piece : loose_pieces(p.cuts))
+        for (const auto& piece : loose_pieces(p.cuts, smallest_shape(p.options)))
         {
             if (piece.gap < 0 || piece.gap > longest_mm * scale || (!only && !piece.cuts_through.empty()))
                 continue;
@@ -768,7 +768,7 @@ int follow_plan(project& p, uint32_t item, const project& planned)
             return solved;
         const auto before = snapped_picture(p.cuts, colours);
         const int w = before.width, h = before.height;
-        const auto loose = loose_pieces(p.cuts);
+        const auto loose = loose_pieces(p.cuts, smallest_shape(p.options));
         double was = 0;
         for (const auto& piece : loose)
             was += piece.share;
@@ -865,7 +865,7 @@ int follow_plan(project& p, uint32_t item, const project& planned)
             add_local_version(tried, item, item_version(*find_version(l, l.version)), was_there, after, "Offcut's tidy",
                               "Offcut put a loose piece back as the plan has it, no AI.");
             double now = 0;
-            for (const auto& left : loose_pieces(tried.cuts))
+            for (const auto& left : loose_pieces(tried.cuts, smallest_shape(p.options)))
                 now += left.share;
             if (now >= was)
                 continue;
@@ -881,7 +881,7 @@ int follow_plan(project& p, uint32_t item, const project& planned)
 }
 taken_redraw take_redraw(project& p, uint32_t item, const prepared_ai_upload& u, ai_result& r, const project* planned)
 {
-    constexpr double small_loose = .001;  // of the picture: a crumb nobody misses
+    const double small_loose = smallest_shape(p.options);  // a crumb nobody misses
     taken_redraw out;
     if (planned)
     {
@@ -924,7 +924,7 @@ std::vector<std::shared_ptr<const project>> solve_loose(const project& from, uin
     int found = 0;
     const auto look = [&](size_t i)
     {
-        const auto loose = loose_pieces(bases[i]->cuts);
+        const auto loose = loose_pieces(bases[i]->cuts, smallest_shape(from.options));
         for (auto& k : known[i])
             k.still_loose = false;
         const auto& l = bases[i]->layers[size_t(bases[i]->find_layer(item))];
@@ -988,7 +988,7 @@ std::vector<std::shared_ptr<const project>> solve_loose(const project& from, uin
                             r.revised.joined.push_back(k.piece.pixels);
                     }
             auto base = build(r.revised);
-            if (const double now = amount(loose_pieces(base->cuts)); now < left[i])
+            if (const double now = amount(loose_pieces(base->cuts, smallest_shape(from.options))); now < left[i])
             {
                 plan.approaches[i] = std::move(r.revised);
                 bases[i] = std::move(base);
@@ -1003,7 +1003,7 @@ std::vector<std::shared_ptr<const project>> solve_loose(const project& from, uin
         {
             auto b = *bases[i];
             joined += join_loose(b, item, plain_tab_mm);
-            still += int(loose_pieces(b.cuts).size());
+            still += int(loose_pieces(b.cuts, smallest_shape(from.options)).size());
             bases[i] = std::make_shared<const project>(std::move(b));
         }
     if (said && found)

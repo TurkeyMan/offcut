@@ -159,8 +159,9 @@ int check_plan_command(int argc, char** argv)
     const auto [p, item, version] = pick_drawing(from_utf8(argv[2]), argc >= 6 ? std::atoi(argv[5]) : 5, {});
     const auto& drawing = find_version(p.layers[size_t(p.find_layer(item))], version)->image;
     const auto colours = drawing_colours(drawing);
+    std::cout << "colours " << drawing_colours_json(colours) << std::endl;
     auto plan = validate_composition_plan(text(from_utf8(argv[3])), colours, p.options.layers);
-    std::string listed = "colours " + drawing_colours_json(colours) + "\n", said;
+    std::string listed, said;
     int asked = 0;
     const auto ask = [&, &item = item, &p = p](const composition_plan& now, const std::vector<std::vector<planned_piece>>& loose,
                                                const std::vector<std::shared_ptr<const project>>& bases) -> std::vector<approach_revision>

@@ -2256,6 +2256,30 @@ int main(int argc, char** argv)
                             }
                         const auto stem = loose_pieces(stack);
                         require(stem.size() == 1 && std::ranges::find(stem[0].cuts_through, 1) != stem[0].cuts_through.end(), "A tab through a stem wasn't noticed");
+                        // Spray (front layer) between a whale and the ship above it (both
+                        // the second): loose where it is, and the ship is if it goes
+                        // behind. With the ship on a layer further back, all are held.
+                        const auto sheets = [](int ship)
+                        {
+                            std::vector<cut_layer> out(5, {"", 100, 100, std::vector<uint8_t>(10000)});
+                            for (int y = 0; y < 100; ++y)
+                                for (int x = 0; x < 100; ++x)
+                                {
+                                    const int top = x < 3 || x >= 97 || y < 3 || y >= 85 ? 0 : y >= 50 && y < 60 && x >= 20 && x < 80 ? (ship == 1 ? 0 : 2)
+                                                    : y >= 60 && x >= 20 && x < 80 ? 1 : y >= 30 && y < 50 && x >= 30 && x < 70 ? ship : 4;
+                                    for (int d = top; d < 5; ++d)
+                                        out[size_t(d)].solid[size_t(y) * 100 + x] = 1;
+                                }
+                            return out;
+                        };
+                        const auto trapped = loose_pieces(sheets(1));
+                        const auto on_wall = trapped.empty() ? std::vector<loose_piece::strands>{} : trapped[0].cuts_loose;
+                        require(trapped.size() == 1 && trapped[0].layer == 0 &&
+                                    std::ranges::any_of(on_wall, [](const auto& c) { return c.on == 2 && c.layer == 1 && c.share > .07; }) && loose_pieces(sheets(3)).empty(),
+                                std::format("The trapped spray wasn't noticed: {} loose, {} cut off", trapped.size(), on_wall.size()).c_str());
+                        transform_options big;
+                        big.width_mm = 300, big.height_mm = 200, big.bridge_mm = 2;
+                        require(smallest_shape(big) * 300 * 200 < 20 && smallest_shape(big) < .0008, "A cannonball is taken for a crumb");
                     }
                     // The plan applied as a version of a copy of the project: at the
                     // drawing's resolution, built and checked, and its built picture
